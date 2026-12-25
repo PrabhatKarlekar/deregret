@@ -18,6 +18,8 @@ class HardGatesConfig(StrictModel):
     dealbreaker_phrases: list[str] = Field(default_factory=list)
     blacklisted_companies: list[str] = Field(default_factory=list)
     min_salary_inr: int | None = Field(default=None, ge=0)
+    max_required_years_exp: int | None = Field(default=None, ge=0, le=30)
+    exclude_intern_roles: bool = False
 
 
 class Preferences(StrictModel):
@@ -32,6 +34,37 @@ class Preferences(StrictModel):
 
 _VISA_AMBIGUITY_RE = re.compile(r"\b(visa|sponsorship|relocation|work permit)\b", re.IGNORECASE)
 _REMOTE_WORD_RE = re.compile(r"\bremote\b", re.IGNORECASE)
+_INTERN_TITLE_RE = re.compile(r"\b(intern|internship|co-op)\b", re.IGNORECASE)
+# Matches explicit minimum years in titles (e.g. "7+ Years", "8-12 yrs") or JD requirement phrases.
+_YOE_RANGE_RE = re.compile(
+    r"\b(\d{1,2})\s*(?:-|\u2013|to)\s*\d{1,2}\s*\+?\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+_YOE_PLUS_RE = re.compile(
+    r"(?:minimum(?:\s+of)?|at\s+least|requires?)?\s*\b(\d{1,2})\s*\+\s*(?:years?|yrs?)\b"
+    r"|(?:minimum(?:\s+of)?|at\s+least)\s+(\d{1,2})\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_min_years_required(title: str, jd_text: str) -> int | None:
+    """Return conservative minimum required YoE stated in title or JD requirements."""
+    # Title takes precedence (e.g., "Software Engineer (4-9 years)" -> 4, "SRE 7+ Years" -> 7).
+    m_range = _YOE_RANGE_RE.search(title)
+    if m_range:
+        return int(m_range.group(1))
+    m_plus = _YOE_PLUS_RE.search(title)
+    if m_plus:
+        return int(m_plus.group(1) or m_plus.group(2))
+    # Fallback: explicit "minimum/at least X years" or "X+ years" in JD requirements.
+    jd_candidates: list[int] = []
+    for m in _YOE_RANGE_RE.finditer(jd_text):
+        jd_candidates.append(int(m.group(1)))
+    for m in _YOE_PLUS_RE.finditer(jd_text):
+        val = int(m.group(1) or m.group(2))
+        if val <= 20:
+            jd_candidates.append(val)
+    return min(jd_candidates) if jd_candidates else None
 _CITY_ALIASES: dict[str, tuple[str, ...]] = {
     "bengaluru": ("bangalore",),
     "bangalore": ("bengaluru",),
@@ -92,6 +125,14 @@ def evaluate_hard_gates(
         pattern = re.compile(rf"\b{re.escape(kw.strip())}\b", re.IGNORECASE)
         if pattern.search(job.title):
             failed.append(f"excluded_seniority:{kw}")
+
+    if gates.exclude_intern_roles and _INTERN_TITLE_RE.search(job.title):
+        failed.append("excluded_intern_role")
+
+    if gates.max_required_years_exp is not None:
+        min_yoe = extract_min_years_required(job.title, job.jd_text)
+        if min_yoe is not None and min_yoe > gates.max_required_years_exp:
+            failed.append(f"yoe_above_cap:{min_yoe}>{gates.max_required_years_exp}")
 
     jd_lower = job.jd_text.lower()
     for phrase in gates.dealbreaker_phrases:

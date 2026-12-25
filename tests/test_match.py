@@ -225,3 +225,41 @@ def test_m0_regressions_host_allowlist_aliases_and_profile_sections() -> None:
     assert "Secret Internal Tool" not in prompt
     assert "HPC Time-Series Paper" in prompt
     assert "Privacy Cert" in prompt
+
+
+def test_yoe_and_intern_hard_gates() -> None:
+    _, _, prefs, raw_jobs = _load_fixtures()
+    base = normalize_job(raw_jobs[0])
+    yoe_prefs = prefs.model_copy(
+        update={
+            "hard_gates": prefs.hard_gates.model_copy(
+                update={"max_required_years_exp": 5, "exclude_intern_roles": True}
+            )
+        }
+    )
+    # 4-9 yrs min is 4 <= 5 -> PASS
+    assert evaluate_hard_gates(
+        base.model_copy(update={"title": "Software Engineer (C++, L2/L3 | 4-9 years)"}),
+        yoe_prefs,
+    ).passed
+    # 7+ yrs and 8-12 yrs -> FAIL
+    sr = evaluate_hard_gates(
+        base.model_copy(update={"title": "Senior SRE (7+ Years)", "jd_text": "Linux"}),
+        yoe_prefs,
+    )
+    assert not sr.passed and "yoe_above_cap:7>5" in sr.failed_gates
+    rng = evaluate_hard_gates(
+        base.model_copy(update={"title": "Network Engineer (8-12 yrs)", "jd_text": "BGP"}),
+        yoe_prefs,
+    )
+    assert not rng.passed and "yoe_above_cap:8>5" in rng.failed_gates
+    # Intern rejected, "Internal" allowed
+    intern = evaluate_hard_gates(
+        base.model_copy(update={"title": "PhD/Research Intern - AI Lab"}),
+        yoe_prefs,
+    )
+    assert not intern.passed and "excluded_intern_role" in intern.failed_gates
+    assert evaluate_hard_gates(
+        base.model_copy(update={"title": "Internal Tools Engineer"}),
+        yoe_prefs,
+    ).passed

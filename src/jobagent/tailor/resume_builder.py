@@ -267,21 +267,34 @@ def _write_docx(
     profile: MasterProfile,
     rendered_roles: list[dict[str, Any]],
     rendered_education: list[dict[str, str]],
+    rendered_projects: list[dict[str, Any]] = (),  # type: ignore[assignment]
 ) -> None:
     doc = Document()
     doc.add_heading(profile.identity.full_name, level=0)
-    doc.add_paragraph(
-        f"{profile.identity.city}, {profile.identity.country} | "
-        f"{profile.identity.email} | {profile.identity.phone}"
-    )
+    contact_parts = [
+        f"{profile.identity.city}, {profile.identity.country}",
+        profile.identity.email,
+        profile.identity.phone,
+    ]
+    if profile.identity.linkedin_url:
+        contact_parts.append(profile.identity.linkedin_url)
+    if profile.identity.github_url:
+        contact_parts.append(profile.identity.github_url)
+    doc.add_paragraph(" | ".join(contact_parts))
+
     doc.add_heading("Skills", level=1)
-    skills = profile.skills_verified
-    if skills.advanced:
-        doc.add_paragraph(f"Proficient: {', '.join(skills.advanced)}")
-    if skills.intermediate:
-        doc.add_paragraph(f"Intermediate: {', '.join(skills.intermediate)}")
-    if skills.familiar:
-        doc.add_paragraph(f"Familiar: {', '.join(skills.familiar)}")
+    if profile.skill_categories:
+        for cat, items in profile.skill_categories.items():
+            if items:
+                doc.add_paragraph(f"{cat}: {', '.join(items)}")
+    else:
+        skills = profile.skills_verified
+        if skills.advanced:
+            doc.add_paragraph(f"Proficient: {', '.join(skills.advanced)}")
+        if skills.intermediate:
+            doc.add_paragraph(f"Intermediate: {', '.join(skills.intermediate)}")
+        if skills.familiar:
+            doc.add_paragraph(f"Familiar: {', '.join(skills.familiar)}")
 
     doc.add_heading("Experience", level=1)
     for role in rendered_roles:
@@ -290,6 +303,32 @@ def _write_docx(
         )
         for bullet in role["bullets"]:
             doc.add_paragraph(str(bullet), style="List Bullet")
+
+    if rendered_projects:
+        doc.add_heading("Projects", level=1)
+        for proj in rendered_projects:
+            header = str(proj.get("name", ""))
+            if proj.get("tech_stack"):
+                header += f" ({proj['tech_stack']})"
+            if proj.get("date"):
+                header += f" — {proj['date']}"
+            doc.add_paragraph(header)
+            for bullet in proj.get("bullets", []):
+                doc.add_paragraph(str(bullet), style="List Bullet")
+
+    if profile.publications:
+        doc.add_heading("Publications", level=1)
+        for pub in profile.publications:
+            meta = ", ".join(p for p in (pub.venue, pub.year, pub.status) if p)
+            line = f"{pub.title} ({meta})" if meta else pub.title
+            doc.add_paragraph(line, style="List Bullet")
+
+    if profile.certifications:
+        doc.add_heading("Certifications", level=1)
+        for cert in profile.certifications:
+            meta = ", ".join(p for p in (cert.issuer, cert.date) if p)
+            line = f"{cert.name} ({meta})" if meta else cert.name
+            doc.add_paragraph(line, style="List Bullet")
 
     if rendered_education:
         doc.add_heading("Education", level=1)
@@ -401,7 +440,7 @@ def build_tailored_packet(
     docx_path: Path | None = None
     if write_docx:
         docx_path = out_dir / "resume_tailored.docx"
-        _write_docx(docx_path, profile, rendered_roles, rendered_education)
+        _write_docx(docx_path, profile, rendered_roles, rendered_education, rendered_projects)
 
     diff_report_path = out_dir / "diff_report.md"
     _write_diff_report(diff_report_path, job, evidence_map, fact_report, qa_report)

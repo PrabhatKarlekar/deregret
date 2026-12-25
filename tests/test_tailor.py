@@ -120,3 +120,57 @@ def test_build_tailored_packet_compiles_real_one_page_pdf(tmp_path: Path) -> Non
     after_bank = hashlib.sha256((FIXTURES / "fake_experience_bank.yaml").read_bytes()).hexdigest()
     assert after_profile == before_profile
     assert after_bank == before_bank
+
+
+def test_docx_includes_projects_publications_certifications_and_categories(tmp_path: Path) -> None:
+    from docx import Document
+
+    from jobagent.models import (
+        CertificationEntry,
+        Confidentiality,
+        ProjectEntry,
+        PublicationEntry,
+    )
+
+    profile, bank, job = _load_fake_vault()
+    rich = profile.model_copy(
+        update={
+            "skill_categories": {"Languages": ["Python", "Rust"]},
+            "projects": [
+                ProjectEntry(
+                    id="P1",
+                    name="Open Verifier",
+                    tech_stack="Rust",
+                    date="2026",
+                    bullets=["Verified protocol invariants."],
+                ),
+                ProjectEntry(
+                    id="P2",
+                    name="Hidden Secret",
+                    confidentiality=Confidentiality.DO_NOT_SHARE,
+                    bullets=["Never print this."],
+                ),
+            ],
+            "publications": [
+                PublicationEntry(title="Distributed ML Paper", venue="IEEE", year="2025")
+            ],
+            "certifications": [
+                CertificationEntry(issuer="Academy", name="Security Basics", date="2026")
+            ],
+        }
+    )
+    artifacts = build_tailored_packet(
+        job=job,
+        profile=rich,
+        bank=bank,
+        out_dir=tmp_path / "JOB-DOCX",
+        write_docx=True,
+        max_pages=1,
+    )
+    assert artifacts.docx_path is not None
+    docx_text = "\n".join(p.text for p in Document(str(artifacts.docx_path)).paragraphs)
+    assert "Languages: Python, Rust" in docx_text
+    assert "Open Verifier" in docx_text
+    assert "Hidden Secret" not in docx_text
+    assert "Distributed ML Paper" in docx_text
+    assert "Security Basics" in docx_text
