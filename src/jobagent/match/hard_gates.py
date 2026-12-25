@@ -31,20 +31,35 @@ class Preferences(StrictModel):
 
 
 _VISA_AMBIGUITY_RE = re.compile(r"\b(visa|sponsorship|relocation|work permit)\b", re.IGNORECASE)
+_REMOTE_WORD_RE = re.compile(r"\bremote\b", re.IGNORECASE)
+_CITY_ALIASES: dict[str, tuple[str, ...]] = {
+    "bengaluru": ("bangalore",),
+    "bangalore": ("bengaluru",),
+    "gurugram": ("gurgaon",),
+    "gurgaon": ("gurugram",),
+    "mumbai": ("bombay",),
+    "bombay": ("mumbai",),
+    "kolkata": ("calcutta",),
+    "calcutta": ("kolkata",),
+    "chennai": ("madras",),
+    "madras": ("chennai",),
+}
 
 
 def _location_matches(job: JobPosting, allowed_locations: list[str]) -> bool:
     loc_lower = job.location.lower()
+    is_remote = job.work_mode == "remote" or bool(_REMOTE_WORD_RE.search(loc_lower))
     for allowed in allowed_locations:
         loc_pref = allowed.lower().strip()
         if not loc_pref:
             continue
+        candidates = (loc_pref, *_CITY_ALIASES.get(loc_pref, ()))
         # Word-boundary match prevents "india" from matching "Indiana, USA".
-        if re.search(rf"\b{re.escape(loc_pref)}\b", loc_lower):
+        if any(re.search(rf"\b{re.escape(c)}\b", loc_lower) for c in candidates):
             return True
         if (
             loc_pref.startswith("remote")
-            and job.work_mode == "remote"
+            and is_remote
             and (
                 loc_pref == "remote"
                 or re.search(r"\bindia\b", loc_lower)

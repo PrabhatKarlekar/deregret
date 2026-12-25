@@ -29,8 +29,10 @@ discover = [
     "python-jobspy>=1.1",
 ]
 browser = [
-    "browser-use>=0.1",
     "playwright>=1.49",
+]
+browser-agent = [
+    "browser-use>=0.1",
 ]
 dev = [
     "pytest>=8.3",

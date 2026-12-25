@@ -44,14 +44,25 @@ class UpsertStats:
     soft_dups_flagged: int = 0
 
 
+_PROTECTED_STATUSES = frozenset(
+    {
+        ApplicationStatus.APPLIED.value,
+        ApplicationStatus.SUBMITTED_PENDING.value,
+        ApplicationStatus.INTERVIEW.value,
+        ApplicationStatus.OFFER.value,
+    }
+)
+
+
 def upsert_jobs(conn: sqlite3.Connection, jobs: list[JobPosting]) -> UpsertStats:
-    """Insert jobs with canonical dedup, direct-ATS priority, and soft-dup flagging."""
+    """Insert jobs with canonical URL/key dedup, direct-ATS priority, and soft-dup flagging."""
     inserted = upgraded = skipped = soft_dups = 0
     with conn:
         for job in jobs:
+            canonical_url = str(job.canonical_apply_url)
             existing = conn.execute(
-                "SELECT id, source FROM jobs WHERE job_key = ?",
-                (job.job_key,),
+                "SELECT id, source FROM jobs WHERE job_key = ? OR canonical_apply_url = ? LIMIT 1",
+                (job.job_key, canonical_url),
             ).fetchone()
             if existing is not None:
                 old_priority = source_priority(JobSource(str(existing["source"])))
@@ -154,6 +165,7 @@ class RankStats:
     shortlisted: int = 0
     review_queue: int = 0
     gates_only_passed: int = 0
+    errors: int = 0
 
 
 def rank_discovered_jobs(
@@ -166,11 +178,13 @@ def rank_discovered_jobs(
     chat_fn: ChatFn | None = None,
     limit: int = 50,
 ) -> RankStats:
-    """Run hard gates -> optional Pass-1 embeddings -> optional Pass-2 LLM rubric."""
+    """Run hard gates -> Pass-1 embeddings -> Pass-2 LLM rubric with per-job commits."""
     applied_rows = conn.execute(
-        "SELECT job_key FROM jobs WHERE status IN ('APPLIED', 'SUBMITTED_PENDING', 'INTERVIEW')"
+        "SELECT id, job_key FROM jobs "
+        "WHERE status IN ('APPLIED', 'SUBMITTED_PENDING', 'INTERVIEW', 'OFFER')"
     ).fetchall()
     applied_keys = {str(r["job_key"]) for r in applied_rows}
+    applied_ids = {int(r["id"]) for r in applied_rows}
 
     pending = conn.execute(
         "SELECT * FROM jobs WHERE status = 'DISCOVERED' ORDER BY id ASC LIMIT ?",
@@ -182,33 +196,39 @@ def rank_discovered_jobs(
     if embed_fn is not None and pending:
         cached_vec = embed_fn(profile_summary)
 
-    processed = filtered = unknown = shortlisted = review = gates_ok = 0
-    with conn:
-        for row in pending:
-            processed += 1
-            job = _row_to_job(row)
-            gate = evaluate_hard_gates(job, prefs, applied_job_keys=applied_keys)
-            gate_json = json.dumps(gate.model_dump())
+    processed = filtered = unknown = shortlisted = review = gates_ok = errors = 0
+    for row in pending:
+        processed += 1
+        row_id = int(row["id"])
+        job = _row_to_job(row)
+        dup_of = row["soft_dup_of_job_id"]
+        if dup_of is not None and int(dup_of) in applied_ids:
+            applied_keys.add(job.job_key)
+        gate = evaluate_hard_gates(job, prefs, applied_job_keys=applied_keys)
+        gate_json = json.dumps(gate.model_dump())
 
-            if gate.unknown_eligibility:
-                unknown += 1
+        if gate.unknown_eligibility:
+            unknown += 1
+            with conn:
                 conn.execute(
                     "UPDATE jobs SET gate_passed = 0, gate_results_json = ?, status = ? "
                     "WHERE id = ?",
-                    (gate_json, ApplicationStatus.ELIGIBILITY_UNKNOWN.value, int(row["id"])),
+                    (gate_json, ApplicationStatus.ELIGIBILITY_UNKNOWN.value, row_id),
                 )
-                continue
+            continue
 
-            if not gate.passed:
-                filtered += 1
+        if not gate.passed:
+            filtered += 1
+            with conn:
                 conn.execute(
                     "UPDATE jobs SET gate_passed = 0, gate_results_json = ?, status = ? "
                     "WHERE id = ?",
-                    (gate_json, ApplicationStatus.FILTERED_OUT.value, int(row["id"])),
+                    (gate_json, ApplicationStatus.FILTERED_OUT.value, row_id),
                 )
-                continue
+            continue
 
-            embed_score: float | None = None
+        embed_score: float | None = None
+        try:
             if embed_fn is not None:
                 embed_score, embed_ok = score_embedding_similarity(
                     profile_summary,
@@ -219,45 +239,53 @@ def rank_discovered_jobs(
                 )
                 if not embed_ok:
                     filtered += 1
+                    with conn:
+                        conn.execute(
+                            "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
+                            "embedding_score = ?, status = ? WHERE id = ?",
+                            (
+                                gate_json,
+                                embed_score,
+                                ApplicationStatus.FILTERED_OUT.value,
+                                row_id,
+                            ),
+                        )
+                    continue
+
+            if chat_fn is None:
+                gates_ok += 1
+                with conn:
                     conn.execute(
                         "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
                         "embedding_score = ?, status = ? WHERE id = ?",
                         (
                             gate_json,
                             embed_score,
-                            ApplicationStatus.FILTERED_OUT.value,
-                            int(row["id"]),
+                            ApplicationStatus.REVIEW_QUEUE.value,
+                            row_id,
                         ),
                     )
-                    continue
-
-            if chat_fn is None:
-                gates_ok += 1
-                conn.execute(
-                    "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
-                    "embedding_score = ?, status = ? WHERE id = ?",
-                    (
-                        gate_json,
-                        embed_score,
-                        ApplicationStatus.REVIEW_QUEUE.value,
-                        int(row["id"]),
-                    ),
-                )
                 continue
 
             match = score_job_with_llm(job, profile, bank, chat_fn=chat_fn)
-            status = classify_queue_band(
-                match.fit_score,
-                auto_prepare_min=prefs.auto_prepare_min_score,
-                human_review_min=prefs.human_review_min_score,
-            )
-            if status == ApplicationStatus.SHORTLISTED:
-                shortlisted += 1
-            elif status == ApplicationStatus.REVIEW_QUEUE:
-                review += 1
-            else:
-                filtered += 1
+        except Exception:
+            # Leave row as DISCOVERED so one timeout never wipes earlier scored jobs.
+            errors += 1
+            continue
 
+        status = classify_queue_band(
+            match.fit_score,
+            auto_prepare_min=prefs.auto_prepare_min_score,
+            human_review_min=prefs.human_review_min_score,
+        )
+        if status == ApplicationStatus.SHORTLISTED:
+            shortlisted += 1
+        elif status == ApplicationStatus.REVIEW_QUEUE:
+            review += 1
+        else:
+            filtered += 1
+
+        with conn:
             conn.execute(
                 """
                 UPDATE jobs
@@ -271,7 +299,7 @@ def rank_discovered_jobs(
                     match.fit_score,
                     json.dumps(match.model_dump()),
                     status.value,
-                    int(row["id"]),
+                    row_id,
                 ),
             )
 
@@ -282,6 +310,7 @@ def rank_discovered_jobs(
         shortlisted=shortlisted,
         review_queue=review,
         gates_only_passed=gates_ok,
+        errors=errors,
     )
 
 
@@ -295,7 +324,7 @@ def prepare_job_packet(
     write_docx: bool = True,
     max_pages: int = 1,
 ) -> tuple[int, BuildArtifacts]:
-    """Build verified application packet for a job DB id or canonical job_key."""
+    """Build verified application packet without overwriting prior versions or status."""
     if job_ref.isdigit():
         row = conn.execute("SELECT * FROM jobs WHERE id = ?", (int(job_ref),)).fetchone()
     else:
@@ -304,13 +333,21 @@ def prepare_job_packet(
         raise LookupError(f"Job not found: {job_ref}")
 
     job_id = int(row["id"])
+    current_status = str(row["status"])
     job = _row_to_job(row)
     match: MatchResult | None = None
     if row["llm_analysis_json"]:
         match = MatchResult.model_validate(json.loads(str(row["llm_analysis_json"])))
 
     folder_name = f"JOB-{job_id:04d}_{_slug(job.company)}_{_slug(job.title)}"
-    out_dir = apps_dir / folder_name
+    base_dir = apps_dir / folder_name
+    out_dir = base_dir
+    if (base_dir / "resume_tailored.pdf").exists():
+        version = 2
+        while (base_dir / f"v{version}").exists():
+            version += 1
+        out_dir = base_dir / f"v{version}"
+
     artifacts = build_tailored_packet(
         job=job,
         profile=profile,
@@ -348,7 +385,11 @@ def prepare_job_packet(
                 int(artifacts.pdf_qa.passed),
             ),
         )
-        if artifacts.fact_guard.passed and artifacts.pdf_qa.passed:
+        if (
+            artifacts.fact_guard.passed
+            and artifacts.pdf_qa.passed
+            and current_status not in _PROTECTED_STATUSES
+        ):
             conn.execute(
                 "UPDATE jobs SET status = ? WHERE id = ?",
                 (ApplicationStatus.PREPARED.value, job_id),

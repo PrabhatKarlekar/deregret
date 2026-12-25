@@ -315,7 +315,7 @@ def rank(
         f"[green]Ranked {stats.processed} job(s):[/] "
         f"shortlisted={stats.shortlisted}, review={stats.review_queue}, "
         f"gates_only={stats.gates_only_passed}, unknown_elig={stats.eligibility_unknown}, "
-        f"filtered={stats.filtered_out}"
+        f"filtered={stats.filtered_out}, errors={stats.errors}"
     )
 
 
@@ -432,8 +432,8 @@ def fill(
                     raise LookupError(f"Job not found: {job_ref}")
                 job = _row_to_job(row)
                 rv = conn.execute(
-                    "SELECT pdf_path FROM resume_versions WHERE job_id = ? "
-                    "ORDER BY id DESC LIMIT 1",
+                    "SELECT pdf_path, fact_guard_passed, pdf_qa_passed FROM resume_versions "
+                    "WHERE job_id = ? ORDER BY id DESC LIMIT 1",
                     (int(row["id"]),),
                 ).fetchone()
             finally:
@@ -448,6 +448,13 @@ def fill(
             if rv is None:
                 console.print(
                     f"[red]No prepared PDF yet. Run `jobagent prepare {job_ref}` first.[/red]"
+                )
+                raise typer.Exit(code=1)
+            if not (int(rv["fact_guard_passed"]) and int(rv["pdf_qa_passed"])):
+                console.print(
+                    f"[red]Refusing to upload unverified PDF for {job_ref}: "
+                    f"fact_guard_passed={rv['fact_guard_passed']}, "
+                    f"pdf_qa_passed={rv['pdf_qa_passed']}.[/red]"
                 )
                 raise typer.Exit(code=1)
 

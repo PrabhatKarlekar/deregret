@@ -7,9 +7,14 @@ from jobagent.match.normalize import detect_ats
 from jobagent.models import AtsType, JobSource
 
 
-def test_detect_ats_recognizes_embedded_gh_jid() -> None:
+def test_detect_ats_requires_trusted_greenhouse_host() -> None:
+    # Arbitrary domains carrying ?gh_jid= must NOT auto-route to Greenhouse PII fill.
     assert (
         detect_ats("https://www.okta.com/company/careers/job-listing?gh_jid=8505863")
+        == AtsType.CUSTOM
+    )
+    assert (
+        detect_ats("https://job-boards.greenhouse.io/embed/job_app?for=okta&token=8505863")
         == AtsType.GREENHOUSE
     )
     assert (

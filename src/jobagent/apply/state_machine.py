@@ -38,8 +38,8 @@ _FORBIDDEN_SUBMIT_RE = re.compile(
 )
 
 _ALWAYS_ASK_RE = re.compile(
-    r"\b(citizen(ship)?|work\s+auth(orization)?|authorized\s+to\s+work|"
-    r"legally\s+authorized|eligible\s+to\s+work|visa|sponsor(ship)?|export\s+control|"
+    r"\b(citizen(ship)?|work\s+authori[sz](ation|ed)?|authori[sz]ed\s+to\s+work|"
+    r"legally\s+authori[sz]ed|eligible\s+to\s+work|visa|sponsor(ship)?|export\s+control|"
     r"security\s+clearance|itar|ear|salary|ctc|compensation|notice\s+period|start\s+date|"
     r"relocat(e|ion)|travel|shift|gender|pronoun|race|ethnic(ity)?|veteran|disabilit(y|ies)|"
     r"lgbtq|criminal|conviction|felony|government\s+entity|public\s+sector|"

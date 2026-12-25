@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from jobagent.apply.state_machine import FormSession, FormState
+from jobagent.match.normalize import is_trusted_greenhouse_host
 from jobagent.models import JobPosting, MasterProfile
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -155,9 +156,19 @@ async def fill_greenhouse_cdp(
 
         # OPEN -> INSPECT
         session.transition(FormState.INSPECT)
-        expected_host = (urlparse(str(job.canonical_apply_url)).hostname or "").lower()
-        actual_host = (urlparse(page.url).hostname or "").lower()
-        if actual_host and expected_host and actual_host != expected_host:
+        expected_parsed = urlparse(str(job.canonical_apply_url))
+        actual_parsed = urlparse(page.url)
+        expected_host = (expected_parsed.hostname or "").lower()
+        actual_host = (actual_parsed.hostname or "").lower()
+        allowed_hosts = {expected_host} if expected_host else set()
+        if actual_parsed.scheme.lower() != "https" or (
+            actual_host not in allowed_hosts and not is_trusted_greenhouse_host(actual_host)
+        ):
+            raise RuntimeError(
+                f"Aborting form fill before typing PII: redirected to untrusted URL {page.url!r} "
+                f"(expected https://{expected_host})."
+            )
+        if actual_host != expected_host:
             session.flagged_fields.append(f"Unexpected redirect host: {actual_host}")
 
         labels = await page.eval_on_selector_all(

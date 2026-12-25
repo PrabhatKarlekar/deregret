@@ -99,6 +99,8 @@ def test_state_machine_enforces_human_gate_and_pending_vs_applied() -> None:
 
     assert not is_forbidden_submit_label("Next Step")
     assert requires_human_confirmation("Are you authorized to work in India?")
+    assert requires_human_confirmation("Work authorisation required for UK role?")
+    assert requires_human_confirmation("Are you legally authorised to work?")
     assert requires_human_confirmation("Have you worked for a government entity?")
     assert requires_human_confirmation("Expected CTC / Salary expectations")
     assert requires_human_confirmation("Date of birth")

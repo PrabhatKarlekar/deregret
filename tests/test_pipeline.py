@@ -166,5 +166,74 @@ def test_end_to_end_walking_skeleton_on_synthetic_fixtures(tmp_path: Path) -> No
         assert artifacts.pdf_qa.passed
         status_row = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
         assert str(status_row["status"]) == "PREPARED"
+
+        # M0 regression: re-preparing an APPLIED job preserves status and versions PDF.
+        conn.execute("UPDATE jobs SET status = 'APPLIED' WHERE id = ?", (job_id,))
+        conn.commit()
+        _, v2_artifacts = prepare_job_packet(
+            conn,
+            job_ref=top_id,
+            profile=profile,
+            bank=bank,
+            apps_dir=tmp_path / "applications",
+            write_docx=False,
+        )
+        assert v2_artifacts.pdf_path.parent.name == "v2"
+        assert v2_artifacts.pdf_path != artifacts.pdf_path
+        after_row = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        assert str(after_row["status"]) == "APPLIED"
     finally:
         conn.close()
+
+
+def test_rank_commits_per_job_when_llm_times_out(tmp_path: Path) -> None:
+    profile = MasterProfile.model_validate(
+        yaml.safe_load((FIXTURES / "fake_profile.yaml").read_text(encoding="utf-8"))
+    )
+    bank = ExperienceBank.model_validate(
+        yaml.safe_load((FIXTURES / "fake_experience_bank.yaml").read_text(encoding="utf-8"))
+    )
+    prefs = Preferences.model_validate(
+        yaml.safe_load((FIXTURES / "fake_preferences.yaml").read_text(encoding="utf-8"))
+    )
+    raw_jobs = json.loads((FIXTURES / "sample_jobs.json").read_text(encoding="utf-8"))
+    j1 = normalize_job(raw_jobs[0])
+    j2 = normalize_job(raw_jobs[2])
+
+    db_path = tmp_path / "tracker.db"
+    initialize_db(db_path)
+    conn = connect_db(db_path)
+    try:
+        upsert_jobs(conn, [j1, j2])
+        calls = 0
+
+        def flaky_llm(sys_p: str, usr_p: str, schema: dict) -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise TimeoutError("simulated ollama timeout")
+            return _fake_llm_reply(sys_p, usr_p, schema)
+
+        stats = rank_discovered_jobs(
+            conn,
+            prefs=prefs,
+            profile=profile,
+            bank=bank,
+            embed_fn=lambda text: [1.0, 0.0],
+            chat_fn=flaky_llm,
+            limit=10,
+        )
+        assert stats.errors == 1
+        statuses = [
+            str(r["status"])
+            for r in conn.execute("SELECT status FROM jobs ORDER BY id").fetchall()
+        ]
+        assert statuses[0] != "DISCOVERED"
+        assert statuses[1] == "DISCOVERED"
+    finally:
+        conn.close()
+
+
+def test_answer_bank_template_is_valid_json() -> None:
+    tpl = Path(__file__).resolve().parents[1] / "templates" / "master" / "answer_bank.json"
+    assert json.loads(tpl.read_text(encoding="utf-8")) == []

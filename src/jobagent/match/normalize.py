@@ -66,24 +66,39 @@ def canonicalize_url(raw_url: str) -> str:
     return urlunparse((scheme, netloc, path, "", query, ""))
 
 
+ALLOWED_GREENHOUSE_HOSTS: frozenset[str] = frozenset(
+    {
+        "boards.greenhouse.io",
+        "job-boards.greenhouse.io",
+        "job-boards.eu.greenhouse.io",
+        "boards.eu.greenhouse.io",
+    }
+)
+
+
+def is_trusted_greenhouse_host(host: str) -> bool:
+    """Return True only for official Greenhouse board hostnames (never lookalikes)."""
+    normalized = host.strip().lower()
+    return normalized in ALLOWED_GREENHOUSE_HOSTS or normalized == "greenhouse.io"
+
+
 def detect_ats(url: str) -> AtsType:
-    """Classify employer ATS provider from a job posting URL (including embedded ?gh_jid=)."""
+    """Classify employer ATS provider strictly by verified HTTPS/domain hostname."""
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
-    query_keys = {k.lower() for k, _ in parse_qsl(parsed.query)}
-    if "greenhouse.io" in host or "gh_jid" in query_keys:
+    if is_trusted_greenhouse_host(host):
         return AtsType.GREENHOUSE
-    if "lever.co" in host:
+    if host == "lever.co" or host.endswith(".lever.co"):
         return AtsType.LEVER
-    if "ashbyhq.com" in host:
+    if host == "ashbyhq.com" or host.endswith(".ashbyhq.com"):
         return AtsType.ASHBY
-    if "smartrecruiters.com" in host:
+    if host == "smartrecruiters.com" or host.endswith(".smartrecruiters.com"):
         return AtsType.SMARTRECRUITERS
-    if "myworkdayjobs.com" in host:
+    if host == "myworkdayjobs.com" or host.endswith(".myworkdayjobs.com"):
         return AtsType.WORKDAY
-    if "linkedin.com" in host:
+    if host == "linkedin.com" or host.endswith(".linkedin.com"):
         return AtsType.LINKEDIN
-    if "naukri.com" in host:
+    if host == "naukri.com" or host.endswith(".naukri.com"):
         return AtsType.NAUKRI
     return AtsType.CUSTOM if host else AtsType.UNKNOWN
 

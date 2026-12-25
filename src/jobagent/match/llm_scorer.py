@@ -61,6 +61,23 @@ def condense_candidate_summary(profile: MasterProfile, bank: ExperienceBank) -> 
     if profile.education:
         edu = "; ".join(f"{e.degree} ({e.graduation_year})" for e in profile.education)
         lines.append(f"Education: {edu}")
+    public_projects = [
+        p for p in profile.projects if p.confidentiality != Confidentiality.DO_NOT_SHARE
+    ]
+    if public_projects:
+        lines.append("Projects (verified):")
+        for proj in public_projects:
+            stack = f" [{proj.tech_stack}]" if proj.tech_stack else ""
+            summary = " ".join(proj.bullets[:2])
+            lines.append(f"- {proj.name}{stack}: {summary}".strip())
+    if profile.publications:
+        pubs = "; ".join(
+            f"{p.title} ({p.venue or p.status})" for p in profile.publications
+        )
+        lines.append(f"Publications: {pubs}")
+    if profile.certifications:
+        certs = "; ".join(f"{c.name} ({c.issuer})" for c in profile.certifications)
+        lines.append(f"Certifications: {certs}")
     lines.append("Experience (verified, public/anonymized only):")
     for exp in bank.experiences:
         lines.append(

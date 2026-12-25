@@ -154,3 +154,74 @@ def test_llm_scorer_excludes_do_not_share_and_isolates_untrusted_jd() -> None:
     assert classify_queue_band(result.fit_score) == ApplicationStatus.SHORTLISTED
     assert classify_queue_band(70) == ApplicationStatus.REVIEW_QUEUE
     assert classify_queue_band(50) == ApplicationStatus.FILTERED_OUT
+
+
+def test_m0_regressions_host_allowlist_aliases_and_profile_sections() -> None:
+    # Untrusted domain smuggling ?gh_jid= must NOT be treated as automated Greenhouse.
+    assert detect_ats("https://phishing.example/apply?gh_jid=99999") == AtsType.CUSTOM
+    assert detect_ats("https://greenhouse.io.evil.example/jobs/1") == AtsType.CUSTOM
+    assert detect_ats("https://job-boards.greenhouse.io/acme/jobs/1") == AtsType.GREENHOUSE
+
+    profile, bank, prefs, raw_jobs = _load_fixtures()
+    base = normalize_job(raw_jobs[0])
+
+    # City alias: Bangalore matches Bengaluru preference.
+    blr_prefs = prefs.model_copy(
+        update={
+            "hard_gates": prefs.hard_gates.model_copy(
+                update={"allowed_locations": ["Bengaluru"]}
+            )
+        }
+    )
+    assert evaluate_hard_gates(
+        base.model_copy(update={"location": "Bangalore, India"}), blr_prefs
+    ).passed
+
+    # Remote inferred from location string even when work_mode is unknown.
+    rem_prefs = prefs.model_copy(
+        update={
+            "hard_gates": prefs.hard_gates.model_copy(
+                update={"allowed_locations": ["Remote India"]}
+            )
+        }
+    )
+    assert evaluate_hard_gates(
+        base.model_copy(update={"location": "Remote - India", "work_mode": "unknown"}),
+        rem_prefs,
+    ).passed
+
+    # Projects, publications, and certifications appear in scorer prompt (do_not_share excluded).
+    from jobagent.models import (
+        CertificationEntry,
+        Confidentiality,
+        ProjectEntry,
+        PublicationEntry,
+    )
+
+    rich_profile = profile.model_copy(
+        update={
+            "projects": [
+                ProjectEntry(
+                    id="P1",
+                    name="Public Net Tool",
+                    tech_stack="Rust",
+                    bullets=["Built packet validator."],
+                ),
+                ProjectEntry(
+                    id="P2",
+                    name="Secret Internal Tool",
+                    confidentiality=Confidentiality.DO_NOT_SHARE,
+                    bullets=["Do not leak."],
+                ),
+            ],
+            "publications": [
+                PublicationEntry(title="HPC Time-Series Paper", venue="IEEE", status="Published")
+            ],
+            "certifications": [CertificationEntry(issuer="Inst", name="Privacy Cert", date="2026")],
+        }
+    )
+    prompt = build_scoring_prompt(base, rich_profile, bank)
+    assert "Public Net Tool" in prompt
+    assert "Secret Internal Tool" not in prompt
+    assert "HPC Time-Series Paper" in prompt
+    assert "Privacy Cert" in prompt

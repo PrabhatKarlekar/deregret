@@ -39,7 +39,7 @@ Read-only inspection of this Mac on 24 December 2026:
 | Ollama Env Already Set | `OLLAMA_KEEP_ALIVE=5m`, `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` (in `~/.zshrc` & `launchctl`) | Add only `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_HOST=127.0.0.1:11434` |
 | Missing / Optional | `nomic-embed-text` (~274 MB, optional for Pass-1 embeddings), `pypdf` (pure Python via `uv`, replaces 40-dep `poppler`), Google Chrome (`chromium-1248` fallback available; install Chrome before Step 6 if Cloudflare challenges occur), optional `gh` | Minimal setup only |
 | Workspace Folders | `~/JobAgent/` initialized (`chmod 700`, 9 dirs, 6 blank templates, SQLite WAL `tracker.db`) | Done |
-| FileVault Status | **`FileVault is Off.`** (confirmed via `fdesetup status`) | **Enable manually** in System Settings → Privacy & Security → FileVault before storing real PII/cookies |
+| FileVault Status | **Verify ON** via `fdesetup status` before storing real PII/cookies (enable in System Settings → Privacy & Security → FileVault if off) | Required security baseline |
 
 ---
 

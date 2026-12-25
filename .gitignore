@@ -11,6 +11,7 @@ build/
 
 # macOS / editor
 .DS_Store
+._*
 *.swp
 .vscode/
 .idea/
