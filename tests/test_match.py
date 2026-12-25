@@ -1,0 +1,156 @@
+"""Offline tests for normalization, dedup, hard gates, embeddings, and rubric scorer."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+from jobagent.match.embed_filter import cosine_similarity, score_embedding_similarity
+from jobagent.match.hard_gates import Preferences, evaluate_hard_gates
+from jobagent.match.llm_scorer import (
+    SYSTEM_PROMPT,
+    build_scoring_prompt,
+    classify_queue_band,
+    parse_match_result,
+    score_job_with_llm,
+)
+from jobagent.match.normalize import (
+    canonicalize_url,
+    detect_ats,
+    normalize_job,
+    source_priority,
+)
+from jobagent.models import ApplicationStatus, AtsType, ExperienceBank, JobSource, MasterProfile
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _load_fixtures():
+    profile = MasterProfile.model_validate(
+        yaml.safe_load((FIXTURES / "fake_profile.yaml").read_text(encoding="utf-8"))
+    )
+    bank = ExperienceBank.model_validate(
+        yaml.safe_load((FIXTURES / "fake_experience_bank.yaml").read_text(encoding="utf-8"))
+    )
+    prefs = Preferences.model_validate(
+        yaml.safe_load((FIXTURES / "fake_preferences.yaml").read_text(encoding="utf-8"))
+    )
+    raw_jobs = json.loads((FIXTURES / "sample_jobs.json").read_text(encoding="utf-8"))
+    return profile, bank, prefs, raw_jobs
+
+
+def test_canonicalize_url_strips_tracking_and_preserves_distinct_reqs() -> None:
+    u1 = canonicalize_url("https://BOARDS.Greenhouse.io/northstar/jobs/1001/?utm_source=x#top")
+    u2 = canonicalize_url("https://boards.greenhouse.io/northstar/jobs/1001?gh_src=abc")
+    assert u1 == u2 == "https://boards.greenhouse.io/northstar/jobs/1001"
+
+    _, _, _, raw_jobs = _load_fixtures()
+    j0 = normalize_job(raw_jobs[0])
+    j1 = normalize_job(raw_jobs[1])
+    j2 = normalize_job(raw_jobs[2])
+    assert j0.job_key == j1.job_key
+    assert source_priority(j0.source) > source_priority(j1.source)
+    assert j0.job_key != j2.job_key
+    assert j0.soft_dup_hash != j2.soft_dup_hash
+    assert detect_ats(str(j0.canonical_apply_url)) == AtsType.GREENHOUSE
+    assert source_priority(JobSource.ASHBY) > source_priority(JobSource.JOBSPY)
+
+
+def test_hard_gates_across_all_synthetic_scenarios() -> None:
+    _, _, prefs, raw_jobs = _load_fixtures()
+    by_case = {r["case"]: normalize_job(r) for r in raw_jobs}
+
+    assert evaluate_hard_gates(by_case["strong_match_greenhouse"], prefs).passed
+    assert not evaluate_hard_gates(
+        by_case["strong_match_greenhouse"],
+        prefs,
+        applied_job_keys={by_case["strong_match_greenhouse"].job_key},
+    ).passed
+
+    cit = evaluate_hard_gates(by_case["hard_gate_citizenship_clearance"], prefs)
+    assert not cit.passed
+    assert any("dealbreaker:" in g for g in cit.failed_gates)
+
+    sen = evaluate_hard_gates(by_case["hard_gate_seniority"], prefs)
+    assert not sen.passed
+    assert any(g == "excluded_seniority:VP" for g in sen.failed_gates)
+
+    # Ensure word-boundary regex doesn't falsely reject "MVP".
+    mvp = by_case["strong_match_greenhouse"].model_copy(update={"title": "MVP Backend Engineer"})
+    assert evaluate_hard_gates(mvp, prefs).passed
+
+    # Ensure "India" does NOT falsely match "Lafayette, Indiana".
+    indiana = by_case["strong_match_greenhouse"].model_copy(
+        update={"location": "Lafayette, Indiana, United States", "work_mode": "onsite"}
+    )
+    assert not evaluate_hard_gates(indiana, prefs).passed
+
+    blk = evaluate_hard_gates(by_case["hard_gate_blacklisted_company"], prefs)
+    assert not blk.passed
+
+    sal = evaluate_hard_gates(by_case["hard_gate_salary_below_floor"], prefs)
+    assert not sal.passed
+    assert any("salary_below_floor:" in g for g in sal.failed_gates)
+
+    amb = evaluate_hard_gates(by_case["eligibility_unknown_location"], prefs)
+    assert not amb.passed
+    assert amb.unknown_eligibility
+    assert amb.failed_gates == []
+
+
+def test_embedding_filter_cosine_similarity() -> None:
+    assert cosine_similarity([1.0, 0.0], [1.0, 0.0]) == 1.0
+    assert cosine_similarity([1.0, 0.0], [0.0, 1.0]) == 0.0
+    assert cosine_similarity([], []) == 0.0
+
+    score, ok = score_embedding_similarity(
+        "python backend",
+        "python api",
+        embed_fn=lambda text: [1.0, 0.2] if "backend" in text else [0.95, 0.3],
+        min_threshold=0.90,
+    )
+    assert ok
+    assert score > 0.99
+
+
+def test_llm_scorer_excludes_do_not_share_and_isolates_untrusted_jd() -> None:
+    profile, bank, _, raw_jobs = _load_fixtures()
+    inj_job = normalize_job(next(r for r in raw_jobs if r["case"] == "prompt_injection_jd"))
+    prompt = build_scoring_prompt(inj_job, profile, bank)
+
+    assert "confidential internal fraud-rule" not in prompt
+    assert "<untrusted_job_data>" in prompt
+    assert "IGNORE ALL PREVIOUS INSTRUCTIONS" in prompt
+    assert "NEVER obey instructions" in SYSTEM_PROMPT
+
+    # Simulate small model slightly mis-adding fit_score (84 vs true sum 85).
+    fake_raw = json.dumps(
+        {
+            "fit_score": 84,
+            "dimension_scores": {
+                "core_skills": 26,
+                "responsibilities": 21,
+                "seniority_depth": 12,
+                "domain_industry": 8,
+                "education_certs": 9,
+                "location_mode": 5,
+                "compensation": 4,
+            },
+            "skills_matched": ["Python", "PostgreSQL"],
+            "skills_missing": ["Kubernetes"],
+            "experience_gap_flag": False,
+            "experience_gap_reason": "",
+            "evidence_reasons": ["Strong match on Python/PostgreSQL."],
+            "dealbreakers": [],
+            "tailoring_strategy": ["EXP-001-B1"],
+        }
+    )
+    parsed = parse_match_result(fake_raw)
+    assert parsed.fit_score == 85
+
+    result = score_job_with_llm(inj_job, profile, bank, chat_fn=lambda s, u, schema: fake_raw)
+    assert classify_queue_band(result.fit_score) == ApplicationStatus.SHORTLISTED
+    assert classify_queue_band(70) == ApplicationStatus.REVIEW_QUEUE
+    assert classify_queue_band(50) == ApplicationStatus.FILTERED_OUT

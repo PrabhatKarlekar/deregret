@@ -1,0 +1,170 @@
+"""Offline integration tests for discovery, dedup priority, ranking, and packet preparation."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+from jobagent.db import connect_db, initialize_db
+from jobagent.discover.ats_feeds import fetch_watchlist
+from jobagent.discover.manual_import import build_manual_job
+from jobagent.match.hard_gates import Preferences
+from jobagent.match.normalize import normalize_job
+from jobagent.models import ExperienceBank, MasterProfile
+from jobagent.pipeline import (
+    fetch_review_queue,
+    prepare_job_packet,
+    rank_discovered_jobs,
+    upsert_jobs,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _fake_llm_reply(system_prompt: str, user_prompt: str, schema: dict) -> str:
+    score = 26 if "Northstar Labs" in user_prompt else 15
+    return json.dumps(
+        {
+            "fit_score": score + 20 + 12 + 8 + 9 + 5 + 4,
+            "dimension_scores": {
+                "core_skills": score,
+                "responsibilities": 20,
+                "seniority_depth": 12,
+                "domain_industry": 8,
+                "education_certs": 9,
+                "location_mode": 5,
+                "compensation": 4,
+            },
+            "skills_matched": ["Python", "PostgreSQL"],
+            "skills_missing": [],
+            "experience_gap_flag": False,
+            "experience_gap_reason": "",
+            "evidence_reasons": ["Matches backend stack."],
+            "dealbreakers": [],
+            "tailoring_strategy": ["EXP-001-B1"],
+        }
+    )
+
+
+def test_fetch_watchlist_handles_gh_lever_ashby_and_isolates_errors() -> None:
+    def fake_get(url: str):
+        if "/broken/" in url:
+            raise RuntimeError("boom")
+        if "greenhouse.io" in url:
+            return {
+                "jobs": [
+                    {
+                        "id": 42,
+                        "title": "Backend Engineer",
+                        "absolute_url": "https://boards.greenhouse.io/acme/jobs/42",
+                        "location": {"name": "Pune, India"},
+                        "content": "<p>Python &amp; <b>PostgreSQL</b></p>",
+                    }
+                ]
+            }
+        if "lever.co" in url:
+            return [
+                {
+                    "id": "11111111-2222-3333-4444-555555555555",
+                    "text": "Systems Engineer",
+                    "hostedUrl": "https://jobs.lever.co/beta/11111111-2222-3333-4444-555555555555",
+                    "categories": {"location": "Bengaluru"},
+                    "workplaceType": "hybrid",
+                    "descriptionPlain": "Go and Linux.",
+                }
+            ]
+        if "ashbyhq.com" in url:
+            return {
+                "jobs": [
+                    {
+                        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                        "title": "Infra Engineer",
+                        "applyUrl": "https://jobs.ashbyhq.com/gamma/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                        "location": "Remote India",
+                        "isRemote": True,
+                        "descriptionPlain": "Docker and Kubernetes.",
+                    }
+                ]
+            }
+        raise RuntimeError("boom")
+
+    jobs, errors = fetch_watchlist(
+        [
+            {"company": "Acme", "ats_type": "greenhouse", "board_token": "acme"},
+            {"company": "Beta", "ats_type": "lever", "board_token": "beta"},
+            {"company": "Gamma", "ats_type": "ashby", "board_token": "gamma"},
+            {"company": "Broken", "ats_type": "greenhouse", "board_token": "broken"},
+        ],
+        http_get=fake_get,
+    )
+    assert len(jobs) == 3
+    assert "Python & PostgreSQL" in jobs[0].jd_text
+    assert len(errors) == 1
+    assert "Broken" in errors[0]
+
+
+def test_end_to_end_walking_skeleton_on_synthetic_fixtures(tmp_path: Path) -> None:
+    profile = MasterProfile.model_validate(
+        yaml.safe_load((FIXTURES / "fake_profile.yaml").read_text(encoding="utf-8"))
+    )
+    bank = ExperienceBank.model_validate(
+        yaml.safe_load((FIXTURES / "fake_experience_bank.yaml").read_text(encoding="utf-8"))
+    )
+    prefs = Preferences.model_validate(
+        yaml.safe_load((FIXTURES / "fake_preferences.yaml").read_text(encoding="utf-8"))
+    )
+    raw_jobs = json.loads((FIXTURES / "sample_jobs.json").read_text(encoding="utf-8"))
+    normalized = [normalize_job(r) for r in raw_jobs]
+    # Put aggregator copy first so direct ATS upgrade path is exercised.
+    ordered = [normalized[1], normalized[0], *normalized[2:]]
+
+    manual = build_manual_job(
+        url="https://www.linkedin.com/jobs/view/999999",
+        company="Manual Corp",
+        title="Backend Engineer",
+        location="Pune, India",
+        jd_text="Python, PostgreSQL, Redis.",
+    )
+    ordered.append(manual)
+
+    db_path = tmp_path / "data" / "tracker.db"
+    initialize_db(db_path)
+    conn = connect_db(db_path)
+    try:
+        up = upsert_jobs(conn, ordered)
+        assert up.inserted == 10
+        assert up.upgraded_source == 1
+
+        rank_stats = rank_discovered_jobs(
+            conn,
+            prefs=prefs,
+            profile=profile,
+            bank=bank,
+            embed_fn=lambda text: [1.0, 0.0],
+            chat_fn=_fake_llm_reply,
+            limit=50,
+        )
+        assert rank_stats.processed == 10
+        assert rank_stats.eligibility_unknown == 1
+        assert rank_stats.filtered_out == 4
+        assert rank_stats.shortlisted >= 1
+
+        queue = fetch_review_queue(conn)
+        top_id = str(queue[0]["id"])
+        job_id, artifacts = prepare_job_packet(
+            conn,
+            job_ref=top_id,
+            profile=profile,
+            bank=bank,
+            apps_dir=tmp_path / "applications",
+            write_docx=True,
+        )
+        assert job_id == int(top_id)
+        assert artifacts.fact_guard.passed
+        assert artifacts.pdf_qa.passed
+        status_row = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        assert str(status_row["status"]) == "PREPARED"
+    finally:
+        conn.close()

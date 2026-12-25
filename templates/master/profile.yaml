@@ -1,0 +1,35 @@
+# Copy of your verified candidate identity & logistics.
+# Replace placeholder values locally inside $JOBAGENT_HOME/master/profile.yaml.
+# NEVER let an LLM infer or auto-fill USER_MUST_CONFIRM fields.
+
+identity:
+  full_name: "REPLACE_ME"
+  email: "job.alias@example.com"
+  phone: "+91-XXXXXXXXXX"
+  city: "Pune"
+  state: "Maharashtra"
+  country: "India"
+  linkedin_url: "https://linkedin.com/in/REPLACE_ME"
+  github_url: "https://github.com/REPLACE_ME"
+  portfolio_url: ""
+
+sensitive_confirmations:
+  citizenship: "USER_MUST_CONFIRM"
+  authorized_countries: []
+  requires_sponsorship_abroad: "USER_MUST_CONFIRM"
+  export_control_or_clearance: "USER_MUST_CONFIRM"
+  relocation_willingness: "USER_MUST_CONFIRM"
+  notice_period_days: "USER_MUST_CONFIRM"
+  earliest_start_date: "USER_MUST_CONFIRM"
+  current_ctc_inr: null
+  expected_ctc_inr: null
+
+skills_verified:
+  advanced: []
+  intermediate: []
+  familiar: []
+
+education: []
+  # - degree: "B.Tech in Computer Science"
+  #   institution: "Verified University"
+  #   graduation_year: "2024"

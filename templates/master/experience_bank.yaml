@@ -1,0 +1,22 @@
+# Single source of truth for all work experience, projects, and verifiable bullets.
+# Every generated resume bullet MUST map back to an entry id + bullet id here.
+# Tag confidentiality as: public | anonymized | do_not_share
+
+experiences: []
+  # - id: "EXP-001"
+  #   employer: "Exact Verified Employer"
+  #   title: "Exact Verified Title"
+  #   start_date: "2024-06"
+  #   end_date: "present"
+  #   location: "Pune, India"
+  #   tools: ["Python", "PostgreSQL", "Docker"]
+  #   immutable_facts:
+  #     - "Exact metric or scope that cannot be altered"
+  #   bullets:
+  #     - id: "EXP-001-B1"
+  #       focus: ["backend", "performance"]
+  #       text: "Verified action-verb bullet with factual outcome."
+  #       skills: ["Python", "PostgreSQL"]
+  #       evidence: "PR / dashboard / paper reference"
+  #       metrics_verified: true
+  #       confidentiality: "anonymized"

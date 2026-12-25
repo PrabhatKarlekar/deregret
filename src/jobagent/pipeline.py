@@ -1,0 +1,405 @@
+"""End-to-end Walking Skeleton orchestration over SQLite WAL and local models."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from jobagent.match.embed_filter import EmbedFn, score_embedding_similarity
+from jobagent.match.hard_gates import Preferences, evaluate_hard_gates
+from jobagent.match.llm_scorer import (
+    ChatFn,
+    classify_queue_band,
+    condense_candidate_summary,
+    score_job_with_llm,
+)
+from jobagent.match.normalize import source_priority
+from jobagent.models import (
+    ApplicationStatus,
+    AtsType,
+    ExperienceBank,
+    JobPosting,
+    JobSource,
+    MasterProfile,
+    MatchResult,
+)
+from jobagent.tailor.resume_builder import BuildArtifacts, build_tailored_packet
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _slug(value: str, limit: int = 24) -> str:
+    return _SLUG_RE.sub("_", value.lower()).strip("_")[:limit] or "item"
+
+
+@dataclass(frozen=True, slots=True)
+class UpsertStats:
+    inserted: int = 0
+    upgraded_source: int = 0
+    duplicates_skipped: int = 0
+    soft_dups_flagged: int = 0
+
+
+def upsert_jobs(conn: sqlite3.Connection, jobs: list[JobPosting]) -> UpsertStats:
+    """Insert jobs with canonical dedup, direct-ATS priority, and soft-dup flagging."""
+    inserted = upgraded = skipped = soft_dups = 0
+    with conn:
+        for job in jobs:
+            existing = conn.execute(
+                "SELECT id, source FROM jobs WHERE job_key = ?",
+                (job.job_key,),
+            ).fetchone()
+            if existing is not None:
+                old_priority = source_priority(JobSource(str(existing["source"])))
+                if source_priority(job.source) > old_priority:
+                    conn.execute(
+                        """
+                        UPDATE jobs
+                        SET source = ?, source_url = ?, canonical_apply_url = ?,
+                            last_verified_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                        """,
+                        (
+                            job.source.value,
+                            str(job.source_url) if job.source_url else None,
+                            str(job.canonical_apply_url),
+                            int(existing["id"]),
+                        ),
+                    )
+                    upgraded += 1
+                else:
+                    skipped += 1
+                continue
+
+            soft_match = conn.execute(
+                "SELECT id FROM jobs WHERE soft_dup_hash = ? LIMIT 1",
+                (job.soft_dup_hash,),
+            ).fetchone()
+            soft_dup_of = int(soft_match["id"]) if soft_match is not None else None
+            if soft_dup_of is not None:
+                soft_dups += 1
+
+            conn.execute(
+                """
+                INSERT INTO jobs (
+                    job_key, soft_dup_hash, soft_dup_of_job_id, source, source_url,
+                    canonical_apply_url, ats_type, ats_req_id, company, title, location,
+                    work_mode, employment_type, seniority, salary_min, salary_max,
+                    currency, jd_text, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job.job_key,
+                    job.soft_dup_hash,
+                    soft_dup_of,
+                    job.source.value,
+                    str(job.source_url) if job.source_url else None,
+                    str(job.canonical_apply_url),
+                    job.ats_type.value,
+                    job.ats_req_id,
+                    job.company,
+                    job.title,
+                    job.location,
+                    job.work_mode,
+                    job.employment_type,
+                    job.seniority,
+                    job.salary_min,
+                    job.salary_max,
+                    job.currency,
+                    job.jd_text,
+                    ApplicationStatus.DISCOVERED.value,
+                ),
+            )
+            inserted += 1
+
+    return UpsertStats(
+        inserted=inserted,
+        upgraded_source=upgraded,
+        duplicates_skipped=skipped,
+        soft_dups_flagged=soft_dups,
+    )
+
+
+def _row_to_job(row: sqlite3.Row) -> JobPosting:
+    return JobPosting(
+        job_key=str(row["job_key"]),
+        soft_dup_hash=str(row["soft_dup_hash"]),
+        source=JobSource(str(row["source"])),
+        source_url=str(row["source_url"]) if row["source_url"] else None,
+        canonical_apply_url=str(row["canonical_apply_url"]),
+        ats_type=AtsType(str(row["ats_type"])) if row["ats_type"] else AtsType.UNKNOWN,
+        ats_req_id=str(row["ats_req_id"]) if row["ats_req_id"] else None,
+        company=str(row["company"]),
+        title=str(row["title"]),
+        location=str(row["location"] or "unknown"),
+        work_mode=str(row["work_mode"] or "unknown"),
+        employment_type=str(row["employment_type"] or "unknown"),
+        seniority=str(row["seniority"] or "unknown"),
+        salary_min=row["salary_min"],
+        salary_max=row["salary_max"],
+        currency=str(row["currency"]) if row["currency"] else None,
+        jd_text=str(row["jd_text"]),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RankStats:
+    processed: int = 0
+    filtered_out: int = 0
+    eligibility_unknown: int = 0
+    shortlisted: int = 0
+    review_queue: int = 0
+    gates_only_passed: int = 0
+
+
+def rank_discovered_jobs(
+    conn: sqlite3.Connection,
+    *,
+    prefs: Preferences,
+    profile: MasterProfile,
+    bank: ExperienceBank,
+    embed_fn: EmbedFn | None = None,
+    chat_fn: ChatFn | None = None,
+    limit: int = 50,
+) -> RankStats:
+    """Run hard gates -> optional Pass-1 embeddings -> optional Pass-2 LLM rubric."""
+    applied_rows = conn.execute(
+        "SELECT job_key FROM jobs WHERE status IN ('APPLIED', 'SUBMITTED_PENDING', 'INTERVIEW')"
+    ).fetchall()
+    applied_keys = {str(r["job_key"]) for r in applied_rows}
+
+    pending = conn.execute(
+        "SELECT * FROM jobs WHERE status = 'DISCOVERED' ORDER BY id ASC LIMIT ?",
+        (limit,),
+    ).fetchall()
+
+    profile_summary = condense_candidate_summary(profile, bank)
+    cached_vec: list[float] | None = None
+    if embed_fn is not None and pending:
+        cached_vec = embed_fn(profile_summary)
+
+    processed = filtered = unknown = shortlisted = review = gates_ok = 0
+    with conn:
+        for row in pending:
+            processed += 1
+            job = _row_to_job(row)
+            gate = evaluate_hard_gates(job, prefs, applied_job_keys=applied_keys)
+            gate_json = json.dumps(gate.model_dump())
+
+            if gate.unknown_eligibility:
+                unknown += 1
+                conn.execute(
+                    "UPDATE jobs SET gate_passed = 0, gate_results_json = ?, status = ? "
+                    "WHERE id = ?",
+                    (gate_json, ApplicationStatus.ELIGIBILITY_UNKNOWN.value, int(row["id"])),
+                )
+                continue
+
+            if not gate.passed:
+                filtered += 1
+                conn.execute(
+                    "UPDATE jobs SET gate_passed = 0, gate_results_json = ?, status = ? "
+                    "WHERE id = ?",
+                    (gate_json, ApplicationStatus.FILTERED_OUT.value, int(row["id"])),
+                )
+                continue
+
+            embed_score: float | None = None
+            if embed_fn is not None:
+                embed_score, embed_ok = score_embedding_similarity(
+                    profile_summary,
+                    job.jd_text,
+                    embed_fn=embed_fn,
+                    min_threshold=prefs.embed_similarity_min,
+                    cached_profile_vec=cached_vec,
+                )
+                if not embed_ok:
+                    filtered += 1
+                    conn.execute(
+                        "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
+                        "embedding_score = ?, status = ? WHERE id = ?",
+                        (
+                            gate_json,
+                            embed_score,
+                            ApplicationStatus.FILTERED_OUT.value,
+                            int(row["id"]),
+                        ),
+                    )
+                    continue
+
+            if chat_fn is None:
+                gates_ok += 1
+                conn.execute(
+                    "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
+                    "embedding_score = ?, status = ? WHERE id = ?",
+                    (
+                        gate_json,
+                        embed_score,
+                        ApplicationStatus.REVIEW_QUEUE.value,
+                        int(row["id"]),
+                    ),
+                )
+                continue
+
+            match = score_job_with_llm(job, profile, bank, chat_fn=chat_fn)
+            status = classify_queue_band(
+                match.fit_score,
+                auto_prepare_min=prefs.auto_prepare_min_score,
+                human_review_min=prefs.human_review_min_score,
+            )
+            if status == ApplicationStatus.SHORTLISTED:
+                shortlisted += 1
+            elif status == ApplicationStatus.REVIEW_QUEUE:
+                review += 1
+            else:
+                filtered += 1
+
+            conn.execute(
+                """
+                UPDATE jobs
+                SET gate_passed = 1, gate_results_json = ?, embedding_score = ?,
+                    llm_fit_score = ?, llm_analysis_json = ?, status = ?
+                WHERE id = ?
+                """,
+                (
+                    gate_json,
+                    embed_score,
+                    match.fit_score,
+                    json.dumps(match.model_dump()),
+                    status.value,
+                    int(row["id"]),
+                ),
+            )
+
+    return RankStats(
+        processed=processed,
+        filtered_out=filtered,
+        eligibility_unknown=unknown,
+        shortlisted=shortlisted,
+        review_queue=review,
+        gates_only_passed=gates_ok,
+    )
+
+
+def prepare_job_packet(
+    conn: sqlite3.Connection,
+    *,
+    job_ref: str,
+    profile: MasterProfile,
+    bank: ExperienceBank,
+    apps_dir: Path,
+    write_docx: bool = True,
+    max_pages: int = 1,
+) -> tuple[int, BuildArtifacts]:
+    """Build verified application packet for a job DB id or canonical job_key."""
+    if job_ref.isdigit():
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (int(job_ref),)).fetchone()
+    else:
+        row = conn.execute("SELECT * FROM jobs WHERE job_key = ?", (job_ref,)).fetchone()
+    if row is None:
+        raise LookupError(f"Job not found: {job_ref}")
+
+    job_id = int(row["id"])
+    job = _row_to_job(row)
+    match: MatchResult | None = None
+    if row["llm_analysis_json"]:
+        match = MatchResult.model_validate(json.loads(str(row["llm_analysis_json"])))
+
+    folder_name = f"JOB-{job_id:04d}_{_slug(job.company)}_{_slug(job.title)}"
+    out_dir = apps_dir / folder_name
+    artifacts = build_tailored_packet(
+        job=job,
+        profile=profile,
+        bank=bank,
+        out_dir=out_dir,
+        match=match,
+        write_docx=write_docx,
+        max_pages=max_pages,
+    )
+    (out_dir / "source_job.json").write_text(
+        json.dumps(job.model_dump(mode="json"), indent=2),
+        encoding="utf-8",
+    )
+    (out_dir / "job_description.md").write_text(
+        f"# {job.company} — {job.title}\n\n{job.jd_text}\n",
+        encoding="utf-8",
+    )
+
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO resume_versions (
+                job_id, tex_path, pdf_path, docx_path, evidence_map_path,
+                diff_summary, fact_guard_passed, pdf_qa_passed
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                job_id,
+                str(artifacts.tex_path),
+                str(artifacts.pdf_path),
+                str(artifacts.docx_path) if artifacts.docx_path else None,
+                str(artifacts.evidence_map_path),
+                f"{len(artifacts.pdf_qa.errors)} QA errors",
+                int(artifacts.fact_guard.passed),
+                int(artifacts.pdf_qa.passed),
+            ),
+        )
+        if artifacts.fact_guard.passed and artifacts.pdf_qa.passed:
+            conn.execute(
+                "UPDATE jobs SET status = ? WHERE id = ?",
+                (ApplicationStatus.PREPARED.value, job_id),
+            )
+
+    return job_id, artifacts
+
+
+def fetch_review_queue(
+    conn: sqlite3.Connection,
+    *,
+    status_filter: str | None = None,
+    include_unknown: bool = False,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Return actionable jobs awaiting review, preparation, or submission confirmation."""
+    if status_filter:
+        rows = conn.execute(
+            """
+            SELECT id, company, title, location, ats_type, source,
+                   embedding_score, llm_fit_score, status, soft_dup_of_job_id
+            FROM jobs
+            WHERE status = ?
+            ORDER BY COALESCE(llm_fit_score, -1) DESC,
+                     COALESCE(embedding_score, -1) DESC, id ASC
+            LIMIT ?
+            """,
+            (status_filter.upper(), limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    statuses = [
+        "PREPARED",
+        "SHORTLISTED",
+        "REVIEW_QUEUE",
+        "NEEDS_USER",
+        "SUBMITTED_PENDING",
+    ]
+    if include_unknown:
+        statuses.append("ELIGIBILITY_UNKNOWN")
+    placeholders = ", ".join("?" for _ in statuses)
+    rows = conn.execute(
+        f"""
+        SELECT id, company, title, location, ats_type, source,
+               embedding_score, llm_fit_score, status, soft_dup_of_job_id
+        FROM jobs
+        WHERE status IN ({placeholders})
+        ORDER BY COALESCE(llm_fit_score, -1) DESC,
+                 COALESCE(embedding_score, -1) DESC, id ASC
+        LIMIT ?
+        """,  # noqa: S608 — fixed internal status placeholders
+        (*statuses, limit),
+    ).fetchall()
+    return [dict(r) for r in rows]

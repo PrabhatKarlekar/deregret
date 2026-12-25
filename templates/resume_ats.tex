@@ -1,0 +1,108 @@
+% Single-column, ATS-parseable LaTeX resume template (pdflatex / xelatex / tectonic).
+% Uses custom Jinja2 delimiters (backslash-BLOCK, backslash-VAR, backslash-hash).
+\documentclass[a4paper,10pt]{article}
+\usepackage[left=0.45in,right=0.45in,top=0.34in,bottom=0.32in]{geometry}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[T1]{fontenc}
+\input{glyphtounicode}
+\pdfgentounicode=1
+\pagestyle{empty}
+\raggedright
+\setlength{\parindent}{0pt}
+\setlength{\tabcolsep}{0in}
+\titleformat{\section}{\vspace{-1pt}\normalsize\bfseries\scshape}{}{0em}{}[\titlerule\vspace{-3pt}]
+\titlespacing*{\section}{0pt}{5pt}{3pt}
+\setlist[itemize]{leftmargin=1.2em, itemsep=0.5pt, topsep=1pt, parsep=0pt, partopsep=0pt}
+
+\begin{document}
+
+% Header
+\begin{center}
+  {\LARGE\bfseries\scshape \VAR{identity.full_name}}\par
+  \vspace{2pt}
+  \small \VAR{identity.city}, \VAR{identity.country} $\cdot$ \VAR{identity.phone} $\cdot$ \href{mailto:\VAR{identity.email}}{\VAR{identity.email}}
+  \BLOCK{if identity.linkedin_url} $\cdot$ \href{\VAR{identity.linkedin_url}}{LinkedIn}\BLOCK{endif}
+  \BLOCK{if identity.github_url} $\cdot$ \href{\VAR{identity.github_url}}{GitHub}\BLOCK{endif}
+  \BLOCK{if identity.portfolio_url} $\cdot$ \href{\VAR{identity.portfolio_url}}{Portfolio}\BLOCK{endif}
+  \BLOCK{if identity.scholar_url} $\cdot$ \href{\VAR{identity.scholar_url}}{Scholar}\BLOCK{endif}
+  \par
+\end{center}
+\vspace{-6pt}
+
+\BLOCK{if summary}
+\section{Summary}
+\small \VAR{summary}\par
+\BLOCK{endif}
+
+\section{Technical Skills}
+\small
+\BLOCK{if skill_categories}
+\BLOCK{for cat, items in skill_categories.items()}
+\textbf{\VAR{cat}:} \VAR{items | join(", ")}\par
+\BLOCK{endfor}
+\BLOCK{else}
+\VAR{all_skills | join(", ")}\par
+\BLOCK{endif}
+
+\section{Experience}
+\BLOCK{for role in experience}
+\begin{tabular*}{\textwidth}[t]{l@{\extracolsep{\fill}}r}
+  \textbf{\small \VAR{role.title}} & \textbf{\small \VAR{role.start_date} -- \VAR{role.end_date}} \\
+  \textit{\small \VAR{role.employer}} & \textit{\small \VAR{role.location}} \\
+\end{tabular*}
+\begin{itemize}
+\BLOCK{for bullet in role.bullets}
+  \item \small \VAR{bullet}
+\BLOCK{endfor}
+\end{itemize}
+\vspace{2pt}
+\BLOCK{endfor}
+
+\BLOCK{if projects}
+\section{Research \& Projects}
+\BLOCK{for proj in projects}
+\begin{tabular*}{\textwidth}[t]{l@{\extracolsep{\fill}}r}
+  \textbf{\footnotesize \VAR{proj.name}}\BLOCK{if proj.tech_stack} $|$ \textit{\footnotesize \VAR{proj.tech_stack}}\BLOCK{endif}\BLOCK{if proj.url} $|$ \href{\VAR{proj.url}}{\footnotesize Demo}\BLOCK{endif} & \textbf{\footnotesize \VAR{proj.date}} \\
+\end{tabular*}
+\begin{itemize}
+\BLOCK{for bullet in proj.bullets}
+  \item \small \VAR{bullet}
+\BLOCK{endfor}
+\end{itemize}
+\vspace{2pt}
+\BLOCK{endfor}
+\BLOCK{endif}
+
+\BLOCK{if publications}
+\section{Publications}
+\begin{itemize}
+\BLOCK{for pub in publications}
+  \item \small \textbf{\VAR{pub.title}}\BLOCK{if pub.venue} --- \VAR{pub.venue}\BLOCK{endif}\BLOCK{if pub.year} (\VAR{pub.year})\BLOCK{endif}\BLOCK{if pub.status} [\VAR{pub.status}]\BLOCK{endif}
+\BLOCK{endfor}
+\end{itemize}
+\BLOCK{endif}
+
+\BLOCK{if education}
+\section{Education}
+\BLOCK{for edu in education}
+\begin{tabular*}{\textwidth}[t]{l@{\extracolsep{\fill}}r}
+  \textbf{\small \VAR{edu.degree}} & \textbf{\small \VAR{edu.graduation_year}} \\
+  \textit{\small \VAR{edu.institution}} & \\
+\end{tabular*}
+\vspace{2pt}
+\BLOCK{endfor}
+\BLOCK{endif}
+
+\BLOCK{if certifications}
+\section{Certifications \& Training}
+\footnotesize
+\begin{itemize}
+\BLOCK{for cert in certifications}
+  \item \textbf{\VAR{cert.issuer}:} \VAR{cert.name}\BLOCK{if cert.date} \hfill \textit{\VAR{cert.date}}\BLOCK{endif}
+\BLOCK{endfor}
+\end{itemize}
+\BLOCK{endif}
+
+\end{document}

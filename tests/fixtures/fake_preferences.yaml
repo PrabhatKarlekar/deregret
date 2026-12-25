@@ -1,0 +1,19 @@
+daily_application_cap: 20
+domain_delay_seconds: [4.0, 9.0]
+auto_prepare_min_score: 80
+human_review_min_score: 65
+embed_similarity_min: 0.60
+
+target_titles:
+  - "Backend Engineer"
+  - "Software Engineer"
+  - "Systems Engineer"
+
+hard_gates:
+  allowed_locations: ["Pune", "Bengaluru", "Hyderabad", "Remote India"]
+  allowed_work_modes: ["remote", "hybrid", "onsite"]
+  allowed_employment_types: ["full-time"]
+  excluded_seniority_keywords: ["VP", "Vice President", "Director", "Principal"]
+  dealbreaker_phrases: ["US Citizenship required", "Active Security Clearance", "TS/SCI"]
+  blacklisted_companies: ["SpamCo"]
+  min_salary_inr: 1800000

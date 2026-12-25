@@ -1,0 +1,32 @@
+# Synthetic test candidate (zero real PII)
+identity:
+  full_name: "Asha Testuser"
+  email: "asha.test@example.invalid"
+  phone: "+91-9000000000"
+  city: "Pune"
+  state: "Maharashtra"
+  country: "India"
+  linkedin_url: "https://linkedin.com/in/asha-test-example"
+  github_url: "https://github.com/asha-test-example"
+  portfolio_url: ""
+
+sensitive_confirmations:
+  citizenship: "IN"
+  authorized_countries: ["IN"]
+  requires_sponsorship_abroad: true
+  export_control_or_clearance: "none"
+  relocation_willingness: "Bengaluru, Hyderabad, or Remote India"
+  notice_period_days: 30
+  earliest_start_date: "USER_MUST_CONFIRM"
+  current_ctc_inr: null
+  expected_ctc_inr: 2400000
+
+skills_verified:
+  advanced: ["Python", "PostgreSQL", "Linux", "Docker"]
+  intermediate: ["Go", "Redis", "Kubernetes"]
+  familiar: ["Terraform"]
+
+education:
+  - degree: "B.Tech in Computer Science"
+    institution: "Example Institute of Technology"
+    graduation_year: "2023"

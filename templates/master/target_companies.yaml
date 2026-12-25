@@ -1,0 +1,9 @@
+# Direct public ATS career-board watchlist (start with 10-20 target employers).
+# Supported public GET APIs: greenhouse | lever | ashby | smartrecruiters (verify ToS) | workday (manual/tenant)
+
+companies: []
+  # - company: "Example Corp"
+  #   ats_type: "greenhouse"
+  #   board_token: "examplecorp"
+  #   careers_url: "https://boards.greenhouse.io/examplecorp"
+  #   source_policy_note: "Public Job Board GET API"

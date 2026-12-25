@@ -1,0 +1,33 @@
+experiences:
+  - id: "EXP-001"
+    employer: "Acme Payments India"
+    title: "Software Engineer"
+    start_date: "2023-07"
+    end_date: "present"
+    location: "Pune, India"
+    tools: ["Python", "PostgreSQL", "Redis", "Docker"]
+    immutable_facts:
+      - "Reduced checkout API p95 latency from 420ms to 180ms"
+      - "Processed 2.4M daily webhook events with 99.95% delivery success"
+    bullets:
+      - id: "EXP-001-B1"
+        focus: ["backend", "performance"]
+        text: "Optimized PostgreSQL indexes and added Redis caching, reducing checkout API p95 latency from 420ms to 180ms."
+        skills: ["Python", "PostgreSQL", "Redis"]
+        evidence: "Synthetic load-test report Q3"
+        metrics_verified: true
+        confidentiality: "anonymized"
+      - id: "EXP-001-B2"
+        focus: ["reliability", "distributed"]
+        text: "Built idempotent webhook retry workers processing 2.4M daily events at 99.95% delivery success."
+        skills: ["Python", "Docker", "Linux"]
+        evidence: "Synthetic runbook metrics"
+        metrics_verified: true
+        confidentiality: "public"
+      - id: "EXP-001-B3"
+        focus: ["internal"]
+        text: "Maintained confidential internal fraud-rule threshold table for bank partner X."
+        skills: ["PostgreSQL"]
+        evidence: "Internal doc"
+        metrics_verified: false
+        confidentiality: "do_not_share"

@@ -1,0 +1,122 @@
+"""Tests for fact_guard anti-hallucination, LaTeX escaping, pdflatex build, and pypdf QA."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import yaml
+
+from jobagent.match.normalize import normalize_job
+from jobagent.models import EvidenceItem, EvidenceMap, ExperienceBank, MasterProfile
+from jobagent.tailor.fact_guard import validate_tailored_resume
+from jobagent.tailor.resume_builder import build_tailored_packet, latex_escape
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _load_fake_vault():
+    profile = MasterProfile.model_validate(
+        yaml.safe_load((FIXTURES / "fake_profile.yaml").read_text(encoding="utf-8"))
+    )
+    bank = ExperienceBank.model_validate(
+        yaml.safe_load((FIXTURES / "fake_experience_bank.yaml").read_text(encoding="utf-8"))
+    )
+    raw_jobs = json.loads((FIXTURES / "sample_jobs.json").read_text(encoding="utf-8"))
+    return profile, bank, normalize_job(raw_jobs[0])
+
+
+def test_latex_escape_is_single_pass_and_safe() -> None:
+    escaped = latex_escape(r"100% C++ & Python_3 $5 #1 {a} ~ ^ \end")
+    assert r"\%" in escaped
+    assert r"\&" in escaped
+    assert r"\_" in escaped
+    assert r"\$" in escaped
+    assert r"\#" in escaped
+    assert r"\textbackslash{}" in escaped
+
+
+def test_fact_guard_blocks_do_not_share_and_hallucinated_metrics() -> None:
+    profile, bank, job = _load_fake_vault()
+    role = {
+        "id": "EXP-001",
+        "employer": "Acme Payments India",
+        "title": "Software Engineer",
+        "start_date": "2023-07",
+        "end_date": "present",
+        "bullets": [
+            "Maintained confidential internal fraud-rule threshold table for bank partner X."
+        ],
+    }
+    bad_confidential = EvidenceMap(
+        job_key=job.job_key,
+        items=[
+            EvidenceItem(
+                generated_bullet=role["bullets"][0],
+                source_exp_id="EXP-001",
+                source_bullet_id="EXP-001-B3",
+            )
+        ],
+    )
+    rep1 = validate_tailored_resume(
+        profile=profile,
+        bank=bank,
+        evidence_map=bad_confidential,
+        rendered_roles=[role],
+        rendered_education=[e.model_dump() for e in profile.education],
+    )
+    assert not rep1.passed
+    assert any("Confidential bullet leaked" in e for e in rep1.errors)
+
+    hallucinated_bullet = "Optimized PostgreSQL indexes reducing latency by 95% (99.99% SLA)."
+    bad_metric = EvidenceMap(
+        job_key=job.job_key,
+        items=[
+            EvidenceItem(
+                generated_bullet=hallucinated_bullet,
+                source_exp_id="EXP-001",
+                source_bullet_id="EXP-001-B1",
+            )
+        ],
+    )
+    rep2 = validate_tailored_resume(
+        profile=profile,
+        bank=bank,
+        evidence_map=bad_metric,
+        rendered_roles=[{**role, "bullets": [hallucinated_bullet]}],
+        rendered_education=[e.model_dump() for e in profile.education],
+    )
+    assert not rep2.passed
+    assert any("Unverified numeric/metric" in e for e in rep2.errors)
+
+
+def test_build_tailored_packet_compiles_real_one_page_pdf(tmp_path: Path) -> None:
+    profile, bank, job = _load_fake_vault()
+    before_profile = hashlib.sha256((FIXTURES / "fake_profile.yaml").read_bytes()).hexdigest()
+    before_bank = hashlib.sha256((FIXTURES / "fake_experience_bank.yaml").read_bytes()).hexdigest()
+
+    out_dir = tmp_path / "JOB-TEST"
+    artifacts = build_tailored_packet(
+        job=job,
+        profile=profile,
+        bank=bank,
+        out_dir=out_dir,
+        write_docx=True,
+        max_pages=1,
+    )
+    assert artifacts.fact_guard.passed
+    assert artifacts.pdf_qa.passed, artifacts.pdf_qa.errors
+    assert artifacts.pdf_qa.page_count == 1
+    assert artifacts.pdf_path.is_file()
+    assert artifacts.docx_path is not None and artifacts.docx_path.is_file()
+    assert artifacts.evidence_map_path.is_file()
+    assert "do_not_share" not in artifacts.tex_path.read_text(encoding="utf-8")
+    assert "confidential internal fraud-rule" not in artifacts.tex_path.read_text(encoding="utf-8")
+    assert "EXP-001-B3" not in artifacts.evidence_map_path.read_text(encoding="utf-8")
+
+    # Confirm source vault files were never modified.
+    after_profile = hashlib.sha256((FIXTURES / "fake_profile.yaml").read_bytes()).hexdigest()
+    after_bank = hashlib.sha256((FIXTURES / "fake_experience_bank.yaml").read_bytes()).hexdigest()
+    assert after_profile == before_profile
+    assert after_bank == before_bank

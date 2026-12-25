@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jobagent"
+version = "0.1.0"
+description = "Local-first, human-gated job application assistant for Apple Silicon macOS."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "MIT" }
+dependencies = [
+    "httpx>=0.28",
+    "jinja2>=3.1",
+    "keyring>=25.0",
+    "numpy>=2.0",
+    "ollama>=0.4",
+    "pydantic>=2.10",
+    "pypdf>=5.0",
+    "python-docx>=1.1",
+    "pyyaml>=6.0",
+    "rich>=13.9",
+    "typer>=0.15",
+]
+
+[project.optional-dependencies]
+discover = [
+    "mcp>=1.2",
+    "python-jobspy>=1.1",
+]
+browser = [
+    "browser-use>=0.1",
+    "playwright>=1.49",
+]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[project.scripts]
+jobagent = "jobagent.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jobagent"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "RUF"]
+ignore = [
+    "S101",  # assert allowed in pytest tests
+    "S603",  # subprocess calls intentionally invoke fixed trusted binaries
+    "S607",  # partial executable paths handled cleanly in helper checks
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["src"]

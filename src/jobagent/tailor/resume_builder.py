@@ -1,0 +1,418 @@
+"""Deterministic grounded resume tailoring, LaTeX/PDF build, DOCX export, and diff report."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from docx import Document
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+from jobagent.config import repo_root
+from jobagent.models import (
+    Confidentiality,
+    EvidenceItem,
+    EvidenceMap,
+    ExperienceBank,
+    JobPosting,
+    MasterProfile,
+    MatchResult,
+)
+from jobagent.tailor.fact_guard import FactGuardReport, validate_tailored_resume
+from jobagent.tailor.pdf_qa import PdfQaReport, inspect_pdf
+
+_LATEX_ESCAPES = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+_LATEX_ESCAPE_RE = re.compile("|".join(re.escape(k) for k in _LATEX_ESCAPES))
+_WORD_RE = re.compile(r"[a-z0-9+#.]{2,}")
+
+
+def latex_escape(value: object) -> str:
+    """Escape LaTeX special characters safely in a single non-cascading pass."""
+    return _LATEX_ESCAPE_RE.sub(lambda match: _LATEX_ESCAPES[match.group(0)], str(value))
+
+
+def find_latex_compiler() -> tuple[str, Path]:
+    """Locate an installed LaTeX compiler (prefers existing MacTeX pdflatex/xelatex)."""
+    for candidate in ("pdflatex", "xelatex", "tectonic"):
+        found = shutil.which(candidate)
+        if found:
+            return candidate, Path(found)
+        texbin = Path("/Library/TeX/texbin") / candidate
+        if texbin.is_file():
+            return candidate, texbin
+    raise RuntimeError("No LaTeX compiler found (expected pdflatex, xelatex, or tectonic).")
+
+
+def _build_jinja_env(template_dir: Path) -> Environment:
+    env = Environment(
+        loader=FileSystemLoader(str(template_dir)),
+        autoescape=False,  # noqa: S701 — LaTeX uses explicit latex_escape filter below
+        undefined=StrictUndefined,
+        block_start_string=r"\BLOCK{",
+        block_end_string="}",
+        variable_start_string=r"\VAR{",
+        variable_end_string="}",
+        comment_start_string=r"\#{",
+        comment_end_string="}",
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+    env.filters["tex"] = latex_escape
+    return env
+
+
+def _jd_keywords(job: JobPosting) -> set[str]:
+    return set(_WORD_RE.findall(f"{job.title} {job.jd_text}".lower()))
+
+
+def select_verified_bullets(
+    *,
+    job: JobPosting,
+    bank: ExperienceBank,
+    match: MatchResult | None = None,
+    max_bullets_per_role: int = 4,
+) -> tuple[list[dict[str, Any]], EvidenceMap]:
+    """Select and rank ONLY public/anonymized master bullets without hallucinating."""
+    keywords = _jd_keywords(job)
+    preferred_ids = set(match.tailoring_strategy) if match else set()
+
+    rendered_roles: list[dict[str, Any]] = []
+    evidence_items: list[EvidenceItem] = []
+
+    for exp in bank.experiences:
+        eligible = [
+            b for b in exp.bullets if b.confidentiality != Confidentiality.DO_NOT_SHARE
+        ]
+        if not eligible:
+            continue
+
+        def _score_bullet(bullet_obj) -> tuple[int, int, int]:
+            in_strategy = 1 if bullet_obj.id in preferred_ids else 0
+            skill_hits = sum(1 for s in bullet_obj.skills if s.lower() in keywords)
+            text_hits = len(set(_WORD_RE.findall(bullet_obj.text.lower())) & keywords)
+            return (in_strategy, skill_hits, text_hits)
+
+        ranked = sorted(eligible, key=_score_bullet, reverse=True)[:max_bullets_per_role]
+        role_bullets: list[str] = []
+        for bullet in ranked:
+            role_bullets.append(bullet.text)
+            evidence_items.append(
+                EvidenceItem(
+                    generated_bullet=bullet.text,
+                    source_exp_id=exp.id,
+                    source_bullet_id=bullet.id,
+                    changes_made="Selected verbatim (deterministic zero-hallucination mode).",
+                )
+            )
+
+        rendered_roles.append(
+            {
+                "id": exp.id,
+                "employer": exp.employer,
+                "title": exp.title,
+                "start_date": exp.start_date,
+                "end_date": exp.end_date,
+                "location": exp.location,
+                "bullets": role_bullets,
+            }
+        )
+
+    return rendered_roles, EvidenceMap(job_key=job.job_key, items=evidence_items)
+
+
+def _select_projects(
+    job: JobPosting,
+    profile: MasterProfile,
+    max_projects: int = 3,
+) -> list[dict[str, Any]]:
+    eligible = [
+        p for p in profile.projects if p.confidentiality != Confidentiality.DO_NOT_SHARE
+    ]
+    if not eligible:
+        return []
+    keywords = _jd_keywords(job)
+
+    def _proj_score(proj) -> int:
+        text = f"{proj.name} {proj.tech_stack} {' '.join(proj.bullets)}".lower()
+        return len(set(_WORD_RE.findall(text)) & keywords)
+
+    top = sorted(eligible, key=_proj_score, reverse=True)[:max_projects]
+    return [p.model_dump() for p in top]
+
+
+def _escape_context(
+    profile: MasterProfile,
+    rendered_roles: list[dict[str, Any]],
+    rendered_education: list[dict[str, str]],
+    rendered_projects: list[dict[str, Any]],
+    summary: str,
+) -> dict[str, Any]:
+    all_skills = [
+        latex_escape(s)
+        for s in (
+            profile.skills_verified.advanced
+            + profile.skills_verified.intermediate
+            + profile.skills_verified.familiar
+        )
+    ]
+    escaped_categories = {
+        latex_escape(cat): [latex_escape(item) for item in items]
+        for cat, items in profile.skill_categories.items()
+        if items
+    }
+    return {
+        "identity": {
+            "full_name": latex_escape(profile.identity.full_name),
+            "email": latex_escape(profile.identity.email),
+            "phone": latex_escape(profile.identity.phone),
+            "city": latex_escape(profile.identity.city),
+            "country": latex_escape(profile.identity.country),
+            "linkedin_url": profile.identity.linkedin_url,
+            "github_url": profile.identity.github_url,
+            "portfolio_url": profile.identity.portfolio_url,
+            "scholar_url": profile.identity.scholar_url,
+        },
+        "summary": latex_escape(summary) if summary else "",
+        "skill_categories": escaped_categories,
+        "all_skills": all_skills,
+        "experience": [
+            {
+                "title": latex_escape(r["title"]),
+                "employer": latex_escape(r["employer"]),
+                "start_date": latex_escape(r["start_date"]),
+                "end_date": latex_escape(r["end_date"]),
+                "location": latex_escape(r["location"]),
+                "bullets": [latex_escape(b) for b in r["bullets"]],
+            }
+            for r in rendered_roles
+        ],
+        "projects": [
+            {
+                "name": latex_escape(p["name"]),
+                "tech_stack": latex_escape(p.get("tech_stack", "")),
+                "date": latex_escape(p.get("date", "")),
+                "url": p.get("url", ""),
+                "bullets": [latex_escape(b) for b in p.get("bullets", [])],
+            }
+            for p in rendered_projects
+        ],
+        "publications": [
+            {
+                "title": latex_escape(pub.title),
+                "venue": latex_escape(pub.venue),
+                "year": latex_escape(pub.year),
+                "status": latex_escape(pub.status),
+            }
+            for pub in profile.publications
+        ],
+        "education": [
+            {
+                "degree": latex_escape(e["degree"]),
+                "institution": latex_escape(e["institution"]),
+                "graduation_year": latex_escape(e["graduation_year"]),
+            }
+            for e in rendered_education
+        ],
+        "certifications": [
+            {
+                "issuer": latex_escape(c.issuer),
+                "name": latex_escape(c.name),
+                "date": latex_escape(c.date),
+            }
+            for c in profile.certifications
+        ],
+    }
+
+
+def _compile_latex(tex_path: Path, out_pdf: Path) -> None:
+    compiler_name, compiler_bin = find_latex_compiler()
+    with tempfile.TemporaryDirectory() as build_dir:
+        if compiler_name == "tectonic":
+            cmd = [str(compiler_bin), "--only-cached", "-o", build_dir, str(tex_path)]
+        else:
+            cmd = [
+                str(compiler_bin),
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                f"-output-directory={build_dir}",
+                str(tex_path),
+            ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60)
+        compiled_pdf = Path(build_dir) / f"{tex_path.stem}.pdf"
+        if proc.returncode != 0 or not compiled_pdf.is_file():
+            tail = (proc.stdout + "\n" + proc.stderr)[-800:]
+            raise RuntimeError(f"{compiler_name} compilation failed:\n{tail}")
+        shutil.copy2(compiled_pdf, out_pdf)
+
+
+def _write_docx(
+    out_docx: Path,
+    profile: MasterProfile,
+    rendered_roles: list[dict[str, Any]],
+    rendered_education: list[dict[str, str]],
+) -> None:
+    doc = Document()
+    doc.add_heading(profile.identity.full_name, level=0)
+    doc.add_paragraph(
+        f"{profile.identity.city}, {profile.identity.country} | "
+        f"{profile.identity.email} | {profile.identity.phone}"
+    )
+    doc.add_heading("Skills", level=1)
+    skills = profile.skills_verified
+    if skills.advanced:
+        doc.add_paragraph(f"Proficient: {', '.join(skills.advanced)}")
+    if skills.intermediate:
+        doc.add_paragraph(f"Intermediate: {', '.join(skills.intermediate)}")
+    if skills.familiar:
+        doc.add_paragraph(f"Familiar: {', '.join(skills.familiar)}")
+
+    doc.add_heading("Experience", level=1)
+    for role in rendered_roles:
+        doc.add_paragraph(
+            f"{role['title']} — {role['employer']} ({role['start_date']} to {role['end_date']})"
+        )
+        for bullet in role["bullets"]:
+            doc.add_paragraph(str(bullet), style="List Bullet")
+
+    if rendered_education:
+        doc.add_heading("Education", level=1)
+        for edu in rendered_education:
+            doc.add_paragraph(
+                f"{edu['degree']} — {edu['institution']} ({edu['graduation_year']})"
+            )
+    doc.save(str(out_docx))
+
+
+def _write_diff_report(
+    out_path: Path,
+    job: JobPosting,
+    evidence_map: EvidenceMap,
+    fact_report: FactGuardReport,
+    qa_report: PdfQaReport,
+) -> None:
+    lines = [
+        f"# Tailoring Diff Report — {job.company} / {job.title}",
+        "",
+        f"- **Job Key:** `{job.job_key}`",
+        f"- **Fact Guard:** {'PASS' if fact_report.passed else 'FAIL'}",
+        (
+            f"- **PDF QA:** {'PASS' if qa_report.passed else 'FAIL'} "
+            f"({qa_report.page_count} page(s), {qa_report.size_bytes} bytes, "
+            f"{qa_report.extracted_chars} extracted chars)"
+        ),
+        "",
+        "## Selected Verified Bullets",
+        "",
+    ]
+    for item in evidence_map.items:
+        lines.append(
+            f"- `[{item.source_exp_id}/{item.source_bullet_id}]` {item.generated_bullet}"
+        )
+        lines.append(f"  - _{item.changes_made}_")
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@dataclass(frozen=True, slots=True)
+class BuildArtifacts:
+    out_dir: Path
+    tex_path: Path
+    pdf_path: Path
+    docx_path: Path | None
+    evidence_map_path: Path
+    diff_report_path: Path
+    fact_guard: FactGuardReport
+    pdf_qa: PdfQaReport
+
+
+def build_tailored_packet(
+    *,
+    job: JobPosting,
+    profile: MasterProfile,
+    bank: ExperienceBank,
+    out_dir: Path,
+    match: MatchResult | None = None,
+    template_dir: Path | None = None,
+    write_docx: bool = True,
+    max_pages: int = 1,
+    summary: str = "",
+) -> BuildArtifacts:
+    """Build grounded LaTeX PDF (+ optional DOCX), validate facts & PDF readability."""
+    out_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    rendered_roles, evidence_map = select_verified_bullets(job=job, bank=bank, match=match)
+    rendered_education = [e.model_dump() for e in profile.education]
+    rendered_projects = _select_projects(job, profile)
+
+    fact_report = validate_tailored_resume(
+        profile=profile,
+        bank=bank,
+        evidence_map=evidence_map,
+        rendered_roles=rendered_roles,
+        rendered_education=rendered_education,
+    )
+    if not fact_report.passed:
+        raise ValueError(f"fact_guard failed: {'; '.join(fact_report.errors)}")
+
+    evidence_map_path = out_dir / "evidence_map.json"
+    evidence_map_path.write_text(
+        json.dumps(evidence_map.model_dump(), indent=2),
+        encoding="utf-8",
+    )
+
+    tpl_dir = template_dir or (repo_root() / "templates")
+    env = _build_jinja_env(tpl_dir)
+    template = env.get_template("resume_ats.tex")
+    context = _escape_context(
+        profile,
+        rendered_roles,
+        rendered_education,
+        rendered_projects,
+        summary,
+    )
+    tex_path = out_dir / "resume_tailored.tex"
+    tex_path.write_text(template.render(**context), encoding="utf-8")
+
+    pdf_path = out_dir / "resume_tailored.pdf"
+    _compile_latex(tex_path, pdf_path)
+
+    qa_report = inspect_pdf(
+        pdf_path,
+        expected_name=profile.identity.full_name,
+        expected_email=profile.identity.email,
+        max_pages=max_pages,
+    )
+
+    docx_path: Path | None = None
+    if write_docx:
+        docx_path = out_dir / "resume_tailored.docx"
+        _write_docx(docx_path, profile, rendered_roles, rendered_education)
+
+    diff_report_path = out_dir / "diff_report.md"
+    _write_diff_report(diff_report_path, job, evidence_map, fact_report, qa_report)
+
+    return BuildArtifacts(
+        out_dir=out_dir,
+        tex_path=tex_path,
+        pdf_path=pdf_path,
+        docx_path=docx_path,
+        evidence_map_path=evidence_map_path,
+        diff_report_path=diff_report_path,
+        fact_guard=fact_report,
+        pdf_qa=qa_report,
+    )

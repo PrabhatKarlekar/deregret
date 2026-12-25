@@ -1,0 +1,40 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# macOS / editor
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# Hard block against accidental PII, secrets, or local runtime state
+.env
+.env.*
+*.pem
+*.key
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.pdf
+*.docx
+*.pages
+*.dmg
+/*.tex
+/master/
+/data/
+/applications/
+/browser-profile/
+/browser_profile/
+/logs/
+/backups/
+/sandbox/
+/outputs/
