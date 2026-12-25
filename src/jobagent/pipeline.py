@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -177,8 +178,15 @@ def rank_discovered_jobs(
     embed_fn: EmbedFn | None = None,
     chat_fn: ChatFn | None = None,
     limit: int = 50,
+    llm_limit: int | None = None,
+    embed_only: bool = False,
+    cooldown_seconds: float = 0.0,
 ) -> RankStats:
-    """Run hard gates -> Pass-1 embeddings -> Pass-2 LLM rubric with per-job commits."""
+    """Run hard gates -> contiguous Pass-1 embeddings -> contiguous Pass-2 LLM rubric.
+
+    Separating Pass 1 and Pass 2 prevents Ollama from thrashing embedding and 9B models
+    back and forth on 16 GB laptops, cutting latency and heat substantially.
+    """
     applied_rows = conn.execute(
         "SELECT id, job_key FROM jobs "
         "WHERE status IN ('APPLIED', 'SUBMITTED_PENDING', 'INTERVIEW', 'OFFER')"
@@ -187,16 +195,15 @@ def rank_discovered_jobs(
     applied_ids = {int(r["id"]) for r in applied_rows}
 
     pending = conn.execute(
-        "SELECT * FROM jobs WHERE status = 'DISCOVERED' ORDER BY id ASC LIMIT ?",
+        "SELECT * FROM jobs WHERE status = 'DISCOVERED' "
+        "ORDER BY COALESCE(embedding_score, -1) DESC, id ASC LIMIT ?",
         (limit,),
     ).fetchall()
 
-    profile_summary = condense_candidate_summary(profile, bank)
-    cached_vec: list[float] | None = None
-    if embed_fn is not None and pending:
-        cached_vec = embed_fn(profile_summary)
-
     processed = filtered = unknown = shortlisted = review = gates_ok = errors = 0
+
+    # Pass 0: deterministic hard gates (0 GPU).
+    gate_passed_rows: list[tuple[sqlite3.Row, JobPosting, str]] = []
     for row in pending:
         processed += 1
         row_id = int(row["id"])
@@ -227,9 +234,29 @@ def rank_discovered_jobs(
                 )
             continue
 
-        embed_score: float | None = None
-        try:
-            if embed_fn is not None:
+        gate_passed_rows.append((row, job, gate_json))
+
+    # Pass 1: contiguous embedding pass (keeps embed model hot once; skips cached scores).
+    candidates: list[tuple[int, JobPosting, str, float | None]] = []
+    needs_embed = any(r["embedding_score"] is None for r, _, _ in gate_passed_rows)
+    profile_summary = condense_candidate_summary(profile, bank) if embed_fn is not None else ""
+    cached_vec: list[float] | None = None
+    if embed_fn is not None and needs_embed:
+        cached_vec = embed_fn(profile_summary)
+
+    for row, job, gate_json in gate_passed_rows:
+        row_id = int(row["id"])
+        raw_embed = row["embedding_score"]
+        existing_embed = float(raw_embed) if raw_embed is not None else None
+        if embed_fn is None:
+            candidates.append((row_id, job, gate_json, existing_embed))
+            continue
+
+        if existing_embed is not None:
+            embed_score = existing_embed
+            embed_ok = embed_score >= prefs.embed_similarity_min
+        else:
+            try:
                 embed_score, embed_ok = score_embedding_similarity(
                     profile_summary,
                     job.jd_text,
@@ -237,39 +264,71 @@ def rank_discovered_jobs(
                     min_threshold=prefs.embed_similarity_min,
                     cached_profile_vec=cached_vec,
                 )
-                if not embed_ok:
-                    filtered += 1
-                    with conn:
-                        conn.execute(
-                            "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
-                            "embedding_score = ?, status = ? WHERE id = ?",
-                            (
-                                gate_json,
-                                embed_score,
-                                ApplicationStatus.FILTERED_OUT.value,
-                                row_id,
-                            ),
-                        )
-                    continue
-
-            if chat_fn is None:
-                gates_ok += 1
-                with conn:
-                    conn.execute(
-                        "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
-                        "embedding_score = ?, status = ? WHERE id = ?",
-                        (
-                            gate_json,
-                            embed_score,
-                            ApplicationStatus.REVIEW_QUEUE.value,
-                            row_id,
-                        ),
-                    )
+            except Exception:
+                errors += 1
                 continue
 
+        if not embed_ok:
+            filtered += 1
+            with conn:
+                conn.execute(
+                    "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
+                    "embedding_score = ?, status = ? WHERE id = ?",
+                    (gate_json, embed_score, ApplicationStatus.FILTERED_OUT.value, row_id),
+                )
+            continue
+
+        with conn:
+            conn.execute(
+                "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
+                "embedding_score = ? WHERE id = ?",
+                (gate_json, embed_score, row_id),
+            )
+        candidates.append((row_id, job, gate_json, embed_score))
+
+    # Highest embedding similarity first so daily LLM budgets target top matches.
+    candidates.sort(
+        key=lambda item: (item[3] if item[3] is not None else -1.0, -item[0]),
+        reverse=True,
+    )
+
+    if embed_only:
+        return RankStats(
+            processed=processed,
+            filtered_out=filtered,
+            eligibility_unknown=unknown,
+            shortlisted=shortlisted,
+            review_queue=review,
+            gates_only_passed=len(candidates),
+            errors=errors,
+        )
+
+    if chat_fn is None:
+        for row_id, _job, gate_json, embed_score in candidates:
+            gates_ok += 1
+            with conn:
+                conn.execute(
+                    "UPDATE jobs SET gate_passed = 1, gate_results_json = ?, "
+                    "embedding_score = ?, status = ? WHERE id = ?",
+                    (gate_json, embed_score, ApplicationStatus.REVIEW_QUEUE.value, row_id),
+                )
+        return RankStats(
+            processed=processed,
+            filtered_out=filtered,
+            eligibility_unknown=unknown,
+            shortlisted=shortlisted,
+            review_queue=review,
+            gates_only_passed=gates_ok,
+            errors=errors,
+        )
+
+    # Pass 2: contiguous LLM rubric pass (keeps 9B model hot once; zero swap churn).
+    cap = llm_limit if llm_limit is not None else len(candidates)
+    for idx, (row_id, job, gate_json, embed_score) in enumerate(candidates[:cap]):
+        try:
             match = score_job_with_llm(job, profile, bank, chat_fn=chat_fn)
         except Exception:
-            # Leave row as DISCOVERED so one timeout never wipes earlier scored jobs.
+            # Leave row as DISCOVERED (with cached embedding_score) on timeout/error.
             errors += 1
             continue
 
@@ -302,6 +361,8 @@ def rank_discovered_jobs(
                     row_id,
                 ),
             )
+        if cooldown_seconds > 0 and idx + 1 < min(cap, len(candidates)):
+            time.sleep(cooldown_seconds)
 
     return RankStats(
         processed=processed,

@@ -250,7 +250,23 @@ def scan(
 
 @app.command()
 def rank(
-    limit: int = typer.Option(30, "--limit", min=1, max=200, help="Max DISCOVERED rows to rank."),
+    limit: int = typer.Option(30, "--limit", min=1, max=1000, help="Max DISCOVERED rows to scan."),
+    llm_limit: Annotated[
+        int | None,
+        typer.Option("--llm-limit", min=1, max=200, help="Cap Pass-2 LLM calls to top N embedded."),
+    ] = None,
+    embed_only: bool = typer.Option(
+        False,
+        "--embed-only",
+        help="Run Pass-0 gates + Pass-1 embeddings only (fast, low heat; keeps winners pending).",
+    ),
+    cooldown: float = typer.Option(
+        0.0,
+        "--cooldown",
+        min=0.0,
+        max=30.0,
+        help="Seconds to pause between Pass-2 LLM calls (reduces fanless laptop heat).",
+    ),
     use_embed: bool = typer.Option(True, "--embed/--no-embed", help="Use Pass-1 local embeddings."),
     use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use Pass-2 local LLM rubric."),
     model: Annotated[
@@ -258,7 +274,7 @@ def rank(
         typer.Option("--model", help="Override Ollama model (e.g. qwen3.5:9b for Phase A solo)."),
     ] = None,
 ) -> None:
-    """Apply hard gates, optional Pass-1 embeddings, and Pass-2 local Ollama rubric."""
+    """Apply hard gates, contiguous Pass-1 embeddings, and contiguous Pass-2 LLM rubric."""
     settings = load_settings()
     profile, bank, prefs = _load_vault(settings.paths.master)
     llm_model = model or settings.llm_model
@@ -287,7 +303,7 @@ def rank(
                 model=llm_model,
             )
         )
-        if use_llm
+        if (use_llm and not embed_only)
         else None
     )
 
@@ -304,6 +320,9 @@ def rank(
                     embed_fn=embed_fn,
                     chat_fn=chat_fn,
                     limit=limit,
+                    llm_limit=llm_limit,
+                    embed_only=embed_only,
+                    cooldown_seconds=cooldown,
                 )
             finally:
                 conn.close()
@@ -314,7 +333,7 @@ def rank(
     console.print(
         f"[green]Ranked {stats.processed} job(s):[/] "
         f"shortlisted={stats.shortlisted}, review={stats.review_queue}, "
-        f"gates_only={stats.gates_only_passed}, unknown_elig={stats.eligibility_unknown}, "
+        f"pending_llm={stats.gates_only_passed}, unknown_elig={stats.eligibility_unknown}, "
         f"filtered={stats.filtered_out}, errors={stats.errors}"
     )
 

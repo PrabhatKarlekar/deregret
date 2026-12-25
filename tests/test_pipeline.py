@@ -237,3 +237,56 @@ def test_rank_commits_per_job_when_llm_times_out(tmp_path: Path) -> None:
 def test_answer_bank_template_is_valid_json() -> None:
     tpl = Path(__file__).resolve().parents[1] / "templates" / "master" / "answer_bank.json"
     assert json.loads(tpl.read_text(encoding="utf-8")) == []
+
+
+def test_rank_batches_embeddings_before_llm_and_sorts_highest_first(tmp_path: Path) -> None:
+    profile = MasterProfile.model_validate(
+        yaml.safe_load((FIXTURES / "fake_profile.yaml").read_text(encoding="utf-8"))
+    )
+    bank = ExperienceBank.model_validate(
+        yaml.safe_load((FIXTURES / "fake_experience_bank.yaml").read_text(encoding="utf-8"))
+    )
+    prefs = Preferences.model_validate(
+        yaml.safe_load((FIXTURES / "fake_preferences.yaml").read_text(encoding="utf-8"))
+    )
+    raw_jobs = json.loads((FIXTURES / "sample_jobs.json").read_text(encoding="utf-8"))
+    j_low = normalize_job(raw_jobs[0]).model_copy(update={"jd_text": "LOW_MATCH Python backend"})
+    j_high = normalize_job(raw_jobs[2]).model_copy(update={"jd_text": "HIGH_MATCH Python backend"})
+
+    db_path = tmp_path / "tracker.db"
+    initialize_db(db_path)
+    conn = connect_db(db_path)
+    try:
+        upsert_jobs(conn, [j_low, j_high])
+        events: list[str] = []
+
+        def fake_embed(text: str) -> list[float]:
+            events.append("embed")
+            if "LOW_MATCH" in text:
+                return [0.7, 0.7]
+            if "HIGH_MATCH" in text:
+                return [1.0, 0.0]
+            return [1.0, 0.0]
+
+        def fake_llm(sys_p: str, usr_p: str, schema: dict) -> str:
+            events.append("llm:HIGH" if "HIGH_MATCH" in usr_p else "llm:LOW")
+            return _fake_llm_reply(sys_p, usr_p, schema)
+
+        stats = rank_discovered_jobs(
+            conn,
+            prefs=prefs,
+            profile=profile,
+            bank=bank,
+            embed_fn=fake_embed,
+            chat_fn=fake_llm,
+            limit=10,
+            llm_limit=1,
+        )
+        # All embeds happen strictly before ANY LLM call (prevents model thrashing).
+        first_llm = next(i for i, e in enumerate(events) if e.startswith("llm:"))
+        assert all(e == "embed" for e in events[:first_llm])
+        # Highest embedding similarity job is scored first within llm_limit=1.
+        assert events[first_llm:] == ["llm:HIGH"]
+        assert stats.shortlisted + stats.review_queue + stats.filtered_out == 1
+    finally:
+        conn.close()
