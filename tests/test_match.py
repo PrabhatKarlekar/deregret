@@ -263,3 +263,92 @@ def test_yoe_and_intern_hard_gates() -> None:
         base.model_copy(update={"title": "Internal Tools Engineer"}),
         yoe_prefs,
     ).passed
+
+
+def test_strict_remote_scope_and_india_only_gate() -> None:
+    _, _, prefs, raw_jobs = _load_fixtures()
+    base = normalize_job(raw_jobs[0])
+
+    # Even with "remote" allowed, country-locked remote outside allowed locations must fail.
+    rem_prefs = prefs.model_copy(
+        update={
+            "hard_gates": prefs.hard_gates.model_copy(
+                update={"allowed_locations": ["India", "Remote"]}
+            )
+        }
+    )
+    assert evaluate_hard_gates(
+        base.model_copy(update={"location": "Remote", "work_mode": "remote"}), rem_prefs
+    ).passed
+    assert evaluate_hard_gates(
+        base.model_copy(update={"location": "Remote, Global", "work_mode": "remote"}), rem_prefs
+    ).passed
+    assert evaluate_hard_gates(
+        base.model_copy(update={"location": "Remote - India", "work_mode": "unknown"}), rem_prefs
+    ).passed
+    assert not evaluate_hard_gates(
+        base.model_copy(
+            update={
+                "location": "Remote, United Kingdom",
+                "work_mode": "remote",
+                "jd_text": "Python backend role.",
+            }
+        ),
+        rem_prefs,
+    ).passed
+    assert not evaluate_hard_gates(
+        base.model_copy(
+            update={
+                "location": "Germany",
+                "title": "Core Software Engineer (C++) - Remote",
+                "work_mode": "remote",
+                "jd_text": "C++ backend role.",
+            }
+        ),
+        rem_prefs,
+    ).passed
+
+    # India-only + exclude_remote_roles + allow_unknown_visa_fallback=False.
+    india_only = prefs.model_copy(
+        update={
+            "hard_gates": prefs.hard_gates.model_copy(
+                update={
+                    "allowed_locations": ["India", "Pune", "Bengaluru"],
+                    "allowed_work_modes": ["hybrid", "onsite"],
+                    "exclude_remote_roles": True,
+                    "allow_unknown_visa_fallback": False,
+                }
+            )
+        }
+    )
+    assert evaluate_hard_gates(
+        base.model_copy(update={"location": "Bangalore, India", "work_mode": "unknown"}),
+        india_only,
+    ).passed
+    assert evaluate_hard_gates(
+        base.model_copy(update={"location": "Pune, India (Hybrid)", "work_mode": "hybrid"}),
+        india_only,
+    ).passed
+    assert evaluate_hard_gates(
+        base.model_copy(
+            update={"location": "Hyderabad, India (Hybrid/Remote)", "work_mode": "hybrid"}
+        ),
+        india_only,
+    ).passed
+    rem_in = evaluate_hard_gates(
+        base.model_copy(update={"location": "Remote - India", "work_mode": "unknown"}),
+        india_only,
+    )
+    assert not rem_in.passed and "excluded_remote_role" in rem_in.failed_gates
+    uk_visa = evaluate_hard_gates(
+        base.model_copy(
+            update={
+                "location": "London, United Kingdom",
+                "work_mode": "onsite",
+                "jd_text": "Visa sponsorship and relocation available.",
+            }
+        ),
+        india_only,
+    )
+    assert not uk_visa.passed and not uk_visa.unknown_eligibility
+    assert any(g.startswith("location_disallowed:") for g in uk_visa.failed_gates)

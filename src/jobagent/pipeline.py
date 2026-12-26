@@ -45,6 +45,15 @@ class UpsertStats:
     soft_dups_flagged: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class SweepStats:
+    scanned: int = 0
+    filtered_out: int = 0
+    marked_unknown: int = 0
+    kept: int = 0
+    reasons: dict[str, int] | None = None
+
+
 _PROTECTED_STATUSES = frozenset(
     {
         ApplicationStatus.APPLIED.value,
@@ -505,3 +514,86 @@ def fetch_review_queue(
         (*statuses, limit),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def sweep_hard_gates(
+    conn: sqlite3.Connection,
+    *,
+    prefs: Preferences,
+    include_review: bool = False,
+    include_unknown: bool = False,
+    dry_run: bool = False,
+) -> SweepStats:
+    """Re-evaluate deterministic Pass-0 hard gates without calling Ollama or deleting rows.
+
+    Never modifies APPLIED, SUBMITTED_PENDING, INTERVIEW, OFFER, or terminal-history rows.
+    """
+    statuses = [ApplicationStatus.DISCOVERED.value]
+    if include_review:
+        statuses.extend(
+            [
+                ApplicationStatus.SHORTLISTED.value,
+                ApplicationStatus.REVIEW_QUEUE.value,
+                ApplicationStatus.PREPARED.value,
+            ]
+        )
+    if include_unknown:
+        statuses.append(ApplicationStatus.ELIGIBILITY_UNKNOWN.value)
+
+    applied_rows = conn.execute(
+        "SELECT id, job_key FROM jobs "
+        "WHERE status IN ('APPLIED', 'SUBMITTED_PENDING', 'INTERVIEW', 'OFFER')"
+    ).fetchall()
+    applied_keys = {str(r["job_key"]) for r in applied_rows}
+    applied_ids = {int(r["id"]) for r in applied_rows}
+
+    placeholders = ", ".join("?" for _ in statuses)
+    rows = conn.execute(
+        f"SELECT * FROM jobs WHERE status IN ({placeholders}) ORDER BY id ASC",  # noqa: S608
+        tuple(statuses),
+    ).fetchall()
+
+    filtered = unknown = kept = 0
+    reasons: dict[str, int] = {}
+    for row in rows:
+        row_id = int(row["id"])
+        job = _row_to_job(row)
+        local_applied = set(applied_keys)
+        dup_of = row["soft_dup_of_job_id"]
+        if dup_of is not None and int(dup_of) in applied_ids:
+            local_applied.add(job.job_key)
+
+        gate = evaluate_hard_gates(job, prefs, applied_job_keys=local_applied)
+        gate_json = json.dumps(gate.model_dump())
+
+        if not gate.passed and not gate.unknown_eligibility:
+            filtered += 1
+            for g in gate.failed_gates:
+                key = g.split(":", 1)[0]
+                reasons[key] = reasons.get(key, 0) + 1
+            if not dry_run:
+                with conn:
+                    conn.execute(
+                        "UPDATE jobs SET gate_passed = 0, gate_results_json = ?, status = ? "
+                        "WHERE id = ?",
+                        (gate_json, ApplicationStatus.FILTERED_OUT.value, row_id),
+                    )
+        elif gate.unknown_eligibility:
+            unknown += 1
+            if not dry_run and str(row["status"]) != ApplicationStatus.ELIGIBILITY_UNKNOWN.value:
+                with conn:
+                    conn.execute(
+                        "UPDATE jobs SET gate_passed = 0, gate_results_json = ?, status = ? "
+                        "WHERE id = ?",
+                        (gate_json, ApplicationStatus.ELIGIBILITY_UNKNOWN.value, row_id),
+                    )
+        else:
+            kept += 1
+
+    return SweepStats(
+        scanned=len(rows),
+        filtered_out=filtered,
+        marked_unknown=unknown,
+        kept=kept,
+        reasons=reasons,
+    )

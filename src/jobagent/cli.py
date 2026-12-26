@@ -32,6 +32,7 @@ from jobagent.pipeline import (
     fetch_review_queue,
     prepare_job_packet,
     rank_discovered_jobs,
+    sweep_hard_gates,
     upsert_jobs,
 )
 from jobagent.tracker import (
@@ -580,6 +581,49 @@ def track(
     ):
         note = " (downgraded from APPLIED — missing --evidence confirmation)"
     console.print(f"[green]Updated JOB-{job_id:04d} -> {effective.value}[/]{note}")
+
+
+@app.command("sweep-gates")
+def sweep_gates(
+    include_review: bool = typer.Option(
+        False,
+        "--include-review",
+        help="Also re-check SHORTLISTED, REVIEW_QUEUE, and PREPARED rows.",
+    ),
+    include_unknown: bool = typer.Option(
+        False,
+        "--include-unknown",
+        help="Also re-check ELIGIBILITY_UNKNOWN rows.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Report what would change without modifying SQLite.",
+    ),
+) -> None:
+    """Re-apply Pass-0 hard gates offline (0 GPU; never deletes rows or touches APPLIED)."""
+    settings = load_settings()
+    _profile, _bank, prefs = _load_vault(settings.paths.master)
+    initialize_db(settings.paths.db_path)
+    conn = connect_db(settings.paths.db_path)
+    try:
+        stats = sweep_hard_gates(
+            conn,
+            prefs=prefs,
+            include_review=include_review,
+            include_unknown=include_unknown,
+            dry_run=dry_run,
+        )
+    finally:
+        conn.close()
+
+    tag = "DRY-RUN" if dry_run else "Applied"
+    console.print(
+        f"[green]{tag} sweep:[/] scanned={stats.scanned}, filtered_out={stats.filtered_out}, "
+        f"unknown={stats.marked_unknown}, kept={stats.kept}"
+    )
+    for reason, count in sorted((stats.reasons or {}).items(), key=lambda kv: (-kv[1], kv[0])):
+        console.print(f"  {reason}: {count}")
 
 
 @app.command()

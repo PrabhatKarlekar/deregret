@@ -17,6 +17,7 @@ from jobagent.pipeline import (
     fetch_review_queue,
     prepare_job_packet,
     rank_discovered_jobs,
+    sweep_hard_gates,
     upsert_jobs,
 )
 
@@ -288,5 +289,79 @@ def test_rank_batches_embeddings_before_llm_and_sorts_highest_first(tmp_path: Pa
         # Highest embedding similarity job is scored first within llm_limit=1.
         assert events[first_llm:] == ["llm:HIGH"]
         assert stats.shortlisted + stats.review_queue + stats.filtered_out == 1
+    finally:
+        conn.close()
+
+
+def test_sweep_hard_gates_dry_run_and_preserves_applied(tmp_path: Path) -> None:
+    prefs = Preferences.model_validate(
+        yaml.safe_load((FIXTURES / "fake_preferences.yaml").read_text(encoding="utf-8"))
+    ).model_copy(
+        update={
+            "hard_gates": Preferences.model_validate(
+                yaml.safe_load((FIXTURES / "fake_preferences.yaml").read_text(encoding="utf-8"))
+            ).hard_gates.model_copy(
+                update={
+                    "allowed_locations": ["India", "Pune", "Bengaluru"],
+                    "allowed_work_modes": ["hybrid", "onsite"],
+                    "exclude_remote_roles": True,
+                    "allow_unknown_visa_fallback": False,
+                }
+            )
+        }
+    )
+    raw_jobs = json.loads((FIXTURES / "sample_jobs.json").read_text(encoding="utf-8"))
+    j_india = normalize_job(raw_jobs[0]).model_copy(
+        update={"location": "Bengaluru, India", "work_mode": "onsite"}
+    )
+    j_uk = normalize_job(raw_jobs[2]).model_copy(
+        update={"location": "London, UK", "work_mode": "onsite", "jd_text": "Relocation provided."}
+    )
+    j_applied_uk = normalize_job(raw_jobs[3]).model_copy(
+        update={"location": "Dublin, Ireland", "work_mode": "onsite"}
+    )
+
+    db_path = tmp_path / "tracker.db"
+    initialize_db(db_path)
+    conn = connect_db(db_path)
+    try:
+        upsert_jobs(conn, [j_india, j_uk, j_applied_uk])
+        with conn:
+            conn.execute(
+                "UPDATE jobs SET status = 'APPLIED' WHERE job_key = ?", (j_applied_uk.job_key,)
+            )
+            conn.execute(
+                "UPDATE jobs SET status = 'SHORTLISTED' WHERE job_key = ?", (j_uk.job_key,)
+            )
+
+        dry = sweep_hard_gates(conn, prefs=prefs, include_review=True, dry_run=True)
+        assert dry.scanned == 2 and dry.filtered_out == 1 and dry.kept == 1
+        assert (
+            str(
+                conn.execute(
+                    "SELECT status FROM jobs WHERE job_key = ?", (j_uk.job_key,)
+                ).fetchone()["status"]
+            )
+            == "SHORTLISTED"
+        )
+
+        real = sweep_hard_gates(conn, prefs=prefs, include_review=True, dry_run=False)
+        assert real.filtered_out == 1 and real.kept == 1
+        assert (
+            str(
+                conn.execute(
+                    "SELECT status FROM jobs WHERE job_key = ?", (j_uk.job_key,)
+                ).fetchone()["status"]
+            )
+            == "FILTERED_OUT"
+        )
+        assert (
+            str(
+                conn.execute(
+                    "SELECT status FROM jobs WHERE job_key = ?", (j_applied_uk.job_key,)
+                ).fetchone()["status"]
+            )
+            == "APPLIED"
+        )
     finally:
         conn.close()

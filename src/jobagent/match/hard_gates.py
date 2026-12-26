@@ -20,6 +20,8 @@ class HardGatesConfig(StrictModel):
     min_salary_inr: int | None = Field(default=None, ge=0)
     max_required_years_exp: int | None = Field(default=None, ge=0, le=30)
     exclude_intern_roles: bool = False
+    exclude_remote_roles: bool = False
+    allow_unknown_visa_fallback: bool = True
 
 
 class Preferences(StrictModel):
@@ -34,6 +36,8 @@ class Preferences(StrictModel):
 
 _VISA_AMBIGUITY_RE = re.compile(r"\b(visa|sponsorship|relocation|work permit)\b", re.IGNORECASE)
 _REMOTE_WORD_RE = re.compile(r"\bremote\b", re.IGNORECASE)
+_HYBRID_OR_ONSITE_RE = re.compile(r"\b(hybrid|onsite|on-site)\b", re.IGNORECASE)
+_GLOBAL_REMOTE_SCOPE_RE = re.compile(r"\b(global|worldwide|anywhere)\b", re.IGNORECASE)
 _INTERN_TITLE_RE = re.compile(r"\b(intern|internship|co-op)\b", re.IGNORECASE)
 # Matches explicit minimum years in titles (e.g. "7+ Years", "8-12 yrs") or JD requirement phrases.
 _YOE_RANGE_RE = re.compile(
@@ -80,25 +84,27 @@ _CITY_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 def _location_matches(job: JobPosting, allowed_locations: list[str]) -> bool:
-    loc_lower = job.location.lower()
+    loc_lower = job.location.lower().strip()
     is_remote = job.work_mode == "remote" or bool(_REMOTE_WORD_RE.search(loc_lower))
+    stripped_scope = re.sub(r"[\s,\-/()]+", " ", _REMOTE_WORD_RE.sub("", loc_lower)).strip()
+    is_unqualified_remote = is_remote and (
+        stripped_scope in {"", "unknown"} or bool(_GLOBAL_REMOTE_SCOPE_RE.fullmatch(stripped_scope))
+    )
     for allowed in allowed_locations:
         loc_pref = allowed.lower().strip()
         if not loc_pref:
             continue
+        if loc_pref.startswith("remote"):
+            suffix = loc_pref.replace("remote", "", 1).strip(" -/,")
+            if is_remote and (
+                (not suffix and is_unqualified_remote)
+                or (suffix and bool(re.search(rf"\b{re.escape(suffix)}\b", loc_lower)))
+            ):
+                return True
+            continue
         candidates = (loc_pref, *_CITY_ALIASES.get(loc_pref, ()))
         # Word-boundary match prevents "india" from matching "Indiana, USA".
         if any(re.search(rf"\b{re.escape(c)}\b", loc_lower) for c in candidates):
-            return True
-        if (
-            loc_pref.startswith("remote")
-            and is_remote
-            and (
-                loc_pref == "remote"
-                or re.search(r"\bindia\b", loc_lower)
-                or loc_lower in {"remote", "unknown"}
-            )
-        ):
             return True
     return False
 
@@ -128,6 +134,15 @@ def evaluate_hard_gates(
 
     if gates.exclude_intern_roles and _INTERN_TITLE_RE.search(job.title):
         failed.append("excluded_intern_role")
+
+    if gates.exclude_remote_roles and (
+        job.work_mode == "remote"
+        or (
+            _REMOTE_WORD_RE.search(job.location)
+            and not _HYBRID_OR_ONSITE_RE.search(job.location)
+        )
+    ):
+        failed.append("excluded_remote_role")
 
     if gates.max_required_years_exp is not None:
         min_yoe = extract_min_years_required(job.title, job.jd_text)
@@ -161,7 +176,9 @@ def evaluate_hard_gates(
     if gates.allowed_locations:
         loc_ok = _location_matches(job, gates.allowed_locations)
         if not loc_ok:
-            if _VISA_AMBIGUITY_RE.search(f"{job.location} {job.jd_text}"):
+            if gates.allow_unknown_visa_fallback and _VISA_AMBIGUITY_RE.search(
+                f"{job.location} {job.jd_text}"
+            ):
                 unknown.append(f"ambiguous_location_or_visa:{job.location}")
             else:
                 failed.append(f"location_disallowed:{job.location}")
