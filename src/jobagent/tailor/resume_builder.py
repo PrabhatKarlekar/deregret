@@ -482,6 +482,7 @@ def _write_diff_report(
     fact_report: FactGuardReport,
     qa_report: PdfQaReport,
     pdf_backend: str = "typst",
+    active_corrections: list[str] | tuple[str, ...] = (),
 ) -> None:
     lines = [
         f"# Tailoring Diff Report — {job.company} / {job.title}",
@@ -495,9 +496,13 @@ def _write_diff_report(
             f"{qa_report.extracted_chars} extracted chars)"
         ),
         "",
-        "## Selected Verified Bullets",
-        "",
     ]
+    if active_corrections:
+        lines.extend(["## Active Verified Corrections", ""])
+        for rule in active_corrections:
+            lines.append(f"- {rule}")
+        lines.append("")
+    lines.extend(["## Selected Verified Bullets", ""])
     for item in evidence_map.items:
         lines.append(
             f"- `[{item.source_exp_id}/{item.source_bullet_id}]` {item.generated_bullet}"
@@ -533,6 +538,7 @@ def build_tailored_packet(
     max_pages: int = 1,
     summary: str = "",
     pdf_backend: str = "auto",
+    active_corrections: list[str] | tuple[str, ...] = (),
 ) -> BuildArtifacts:
     """Build grounded PDF via Typst (JSON, zero escaping) or optional LaTeX + DOCX."""
     backend = resolve_pdf_backend(pdf_backend)
@@ -616,6 +622,7 @@ def build_tailored_packet(
         fact_report,
         qa_report,
         pdf_backend=backend,
+        active_corrections=active_corrections,
     )
 
     return BuildArtifacts(

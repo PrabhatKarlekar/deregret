@@ -16,6 +16,10 @@ from jobagent.discover.obscura_fetcher import (
     HttpxFallbackFetcher,
     ObscuraCliFetcher,
 )
+from jobagent.learning.correction_store import (
+    format_corrections_for_prompt,
+    load_correction_bundle,
+)
 from jobagent.match.embed_filter import EmbedFn, score_embedding_similarity
 from jobagent.match.hard_gates import Preferences, evaluate_hard_gates
 from jobagent.match.llm_scorer import (
@@ -339,10 +343,20 @@ def rank_discovered_jobs(
         )
 
     # Pass 2: contiguous LLM rubric pass (keeps 9B model hot once; zero swap churn).
+    corrections_bundle = load_correction_bundle(conn)
+    corrections_text = format_corrections_for_prompt(
+        corrections_bundle, scopes=("skill_claim", "filter_rule")
+    )
     cap = llm_limit if llm_limit is not None else len(candidates)
     for idx, (row_id, job, gate_json, embed_score) in enumerate(candidates[:cap]):
         try:
-            match = score_job_with_llm(job, profile, bank, chat_fn=chat_fn)
+            match = score_job_with_llm(
+                job,
+                profile,
+                bank,
+                chat_fn=chat_fn,
+                user_corrections_text=corrections_text,
+            )
         except Exception:
             # Leave row as DISCOVERED (with cached embedding_score) on timeout/error.
             errors += 1
@@ -427,6 +441,8 @@ def prepare_job_packet(
             version += 1
         out_dir = base_dir / f"v{version}"
 
+    corrections_bundle = load_correction_bundle(conn)
+    active_tailor_rules = corrections_bundle.for_scopes(("resume_style", "skill_claim"))
     artifacts = build_tailored_packet(
         job=job,
         profile=profile,
@@ -436,6 +452,7 @@ def prepare_job_packet(
         write_docx=write_docx,
         max_pages=max_pages,
         pdf_backend=pdf_backend,
+        active_corrections=active_tailor_rules,
     )
     (out_dir / "source_job.json").write_text(
         json.dumps(job.model_dump(mode="json"), indent=2),

@@ -16,7 +16,9 @@
 | **S3** | [03_OBSCURA_PHASE_A_INTEGRATION.md](specs/03_OBSCURA_PHASE_A_INTEGRATION.md) | M1/M3 Obscura | **`[x]` Complete** | Optional non-stealth `Obscura v0.2.9` (`170.3 MiB` RSS, `--obey-robots`, `--wait 6`, loading-shell guard) + SSRF-hardened `obscura_fetcher.py` + `doctor.py` check + `jobagent verify-jds` |
 | **S4** | [02_BASE_ADAPTER_AND_20_FAILURE_MODES.md](specs/02_BASE_ADAPTER_AND_20_FAILURE_MODES.md) | M2 Contract | **`[x]` Complete** | `BaseAdapter` (11 invariants + `form_checkpoints` SQLite migration 2), 6-priority `FieldRouter` + `fill_audit.json`, refactored `greenhouse_adapter.py`, **19 HTML fixtures + checkpoint test = all 20 failure modes passing in 4.38s** |
 | **S5** | [04_INDIA_BOARDS_ASSISTED_WORKFLOW.md](specs/04_INDIA_BOARDS_ASSISTED_WORKFLOW.md) | M4 India Boards | **`[x]` Complete** | Keychain `vault set-credential\|status` (`jobagent_board_{linkedin,naukri,indeed}`), explicit visible `session open\|login` (origin-allowlisted), `clip-import` (direct-ATS routing + already-applied dedup + zero-network bookmarklet) |
-| **S6** | [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M3–M5) | M3–M5 | `[ ]` Next | `src/jobagent/learning/` (`qa_retriever`, `correction_store`, `recipe_cache`), declarative YAML/JSON selector packs, Phase-B `qwen3.5:4b` fallback, outcome funnel (`APPLIED → OA → INTERVIEW → REJECTED`), `127.0.0.1` review UI |
+| **S6a** | [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M3) | M3 Learning | **`[x]` Complete** | `src/jobagent/learning/` (`qa_retriever`, `correction_store`, `recipe_cache`) wired into `FieldRouter` Tier 5, `llm_scorer`, `resume_builder`, and `pipeline` |
+| **S6b** | [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M4) | M4 Packs/4B | `[ ]` Next | Declarative YAML/JSON ATS selector packs + bounded Phase-B `qwen3.5:4b` fallback for unknown non-sensitive fields |
+| **S6c** | [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M5) | M5 UI/Funnel | `[ ]` Pending | Minimal `127.0.0.1` FastAPI+HTMX review UI (PDF + screenshot + 1-click answer edit) + outcome funnel (`APPLIED → OA → INTERVIEW → REJECTED`) + Candidate Wallet `v1.0` |
 
 ---
 
@@ -36,6 +38,6 @@
 
 ## Current Baseline Snapshot (Verified 2026-12-27)
 
-- **Codebase:** **S0–S5 complete** (`73/73 pytest` passing, Ruff clean, Typst `0.15.2` PDF ~71 ms, optional non-stealth `Obscura v0.2.9` verified at `170.3 MiB` RSS, 20 ATS failure fixtures, ban-safe India boards Keychain + clipper).
-- **Next Slice:** **S6** (`src/jobagent/learning/`, declarative selector packs, outcome funnel, and `127.0.0.1` review UI).
+- **Codebase:** **S0–S6a complete** (`77/77 pytest` passing, Ruff clean, Typst `0.15.2` PDF ~71 ms, optional non-stealth `Obscura v0.2.9` verified at `170.3 MiB` RSS, 20 ATS failure fixtures, ban-safe India boards Keychain + clipper, `learning/` wired end-to-end).
+- **Next Slice:** **S6b** (declarative YAML/JSON ATS selector packs + bounded Phase-B `qwen3.5:4b` fallback).
 - **Live Funnel Milestone:** `63` verified `APPLIED` applications across Greenhouse, Ashby, Lever, Amazon A to Z, and 7 Workday tenants; `0` `DISCOVERED` remaining in the pure-India backlog.

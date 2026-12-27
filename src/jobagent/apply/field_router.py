@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from enum import IntEnum
 from pathlib import Path
@@ -104,10 +105,16 @@ _TIER6_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 class FieldRouter:
     """Deterministic precedence router preventing generic-rule collisions on live forms."""
 
-    def __init__(self, verified_answers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        verified_answers: dict[str, str] | None = None,
+        *,
+        qa_retriever: Callable[[str], str | None] | None = None,
+    ) -> None:
         self.verified_answers: dict[str, str] = {
             fold_unicode(k): v for k, v in (verified_answers or {}).items()
         }
+        self._qa_retriever = qa_retriever
 
     def _lookup_exact(self, intent: str, normalized_label: str) -> str | None:
         if intent in self.verified_answers:
@@ -254,7 +261,7 @@ class FieldRouter:
                         reason="Default communication preference",
                     )
 
-        # Tier 5: Evaluative / screening exact bank match (semantic retrieval wired in Slice S6).
+        # Tier 5: Evaluative / screening exact bank match, then optional semantic qa_retriever.
         exact_eval = self.verified_answers.get(norm)
         if exact_eval is not None:
             return RouteDecision(
@@ -265,6 +272,17 @@ class FieldRouter:
                 selected_value=exact_eval,
                 reason="Exact verified screening answer_bank match",
             )
+        if self._qa_retriever is not None:
+            semantic_hit = self._qa_retriever(question_label)
+            if semantic_hit is not None:
+                return RouteDecision(
+                    question_label,
+                    RuleTier.EVALUATIVE_SCREENING,
+                    "AUTO_FILL",
+                    "screening_semantic",
+                    selected_value=semantic_hit,
+                    reason="High-confidence semantic match from verified qa_bank",
+                )
 
         # Tier 6 fallback ONLY when required, options exist, and non-sensitive.
         if options:

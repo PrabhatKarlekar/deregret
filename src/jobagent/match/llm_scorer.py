@@ -94,11 +94,15 @@ def build_scoring_prompt(
     job: JobPosting,
     profile: MasterProfile,
     bank: ExperienceBank,
+    *,
+    user_corrections_text: str = "",
 ) -> str:
     """Wrap external posting data inside explicit untrusted delimiters."""
     candidate_block = condense_candidate_summary(profile, bank)
+    corrections_block = f"{user_corrections_text}\n\n" if user_corrections_text else ""
     return (
         f"<candidate_verified_facts>\n{candidate_block}\n</candidate_verified_facts>\n\n"
+        f"{corrections_block}"
         f"<untrusted_job_data>\n"
         f"Company: {job.company}\n"
         f"Title: {job.title}\n"
@@ -279,9 +283,15 @@ def score_job_with_llm(
     bank: ExperienceBank,
     *,
     chat_fn: ChatFn,
+    user_corrections_text: str = "",
 ) -> MatchResult:
     """Score one job posting with local LLM + deterministic skill-diff cross-check."""
-    user_prompt = build_scoring_prompt(job, profile, bank)
+    user_prompt = build_scoring_prompt(
+        job,
+        profile,
+        bank,
+        user_corrections_text=user_corrections_text,
+    )
     raw = chat_fn(SYSTEM_PROMPT, user_prompt, _llm_output_schema())
     result = parse_match_result(raw)
 
