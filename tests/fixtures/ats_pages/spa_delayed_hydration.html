@@ -1,0 +1,13 @@
+<!doctype html>
+<html><body>
+  <div data-automation-id="loadingSpinner" id="sp" style="width:40px;height:40px;">Loading...</div>
+  <input id="hydrated-input" disabled />
+  <script>
+    setTimeout(() => {
+      document.getElementById('sp').style.display = 'none';
+      const el = document.getElementById('hydrated-input');
+      el.disabled = false;
+      el.value = 'ready';
+    }, 250);
+  </script>
+</body></html>

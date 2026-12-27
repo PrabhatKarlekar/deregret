@@ -1,0 +1,11 @@
+<!doctype html>
+<html><body>
+  <div style="position:relative;width:220px;height:48px;">
+    <button id="real-btn" style="position:absolute;inset:0;width:220px;height:48px;"
+            onclick="document.getElementById('status').textContent='clicked'">Create Account</button>
+    <div data-automation-id="click_filter"
+         style="position:absolute;inset:0;width:220px;height:48px;z-index:10;cursor:pointer;"
+         onclick="document.getElementById('real-btn').click()"></div>
+  </div>
+  <div id="status">idle</div>
+</body></html>

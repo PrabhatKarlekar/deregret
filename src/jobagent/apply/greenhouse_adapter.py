@@ -8,6 +8,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from jobagent.apply.base import (
+    AdapterStatus,
+    BaseAdapter,
+    fold_unicode,
+    normalize_indian_phone,
+    pick_fallback_option,
+)
+from jobagent.apply.field_router import FieldRouter, write_fill_audit
 from jobagent.apply.state_machine import FormSession, FormState
 from jobagent.match.normalize import is_trusted_greenhouse_host
 from jobagent.models import JobPosting, MasterProfile
@@ -31,35 +39,6 @@ def verify_localhost_cdp(cdp_url: str) -> str:
     if host not in LOOPBACK_HOSTS:
         raise RuntimeError(f"Refusing non-loopback CDP endpoint: {cdp_url!r}")
     return cdp_url.rstrip("/")
-
-
-NON_SENSITIVE_FALLBACK_OPTIONS: tuple[str, ...] = (
-    "Other",
-    "Others",
-    "Not Applicable",
-    "Not Available",
-    "N/A",
-)
-
-
-def pick_fallback_option(options: list[str]) -> str | None:
-    """Return the first approved non-sensitive fallback option ('Other', 'N/A', etc.)."""
-    for target in NON_SENSITIVE_FALLBACK_OPTIONS:
-        for opt in options:
-            if opt.strip().lower() == target.lower():
-                return opt
-    for target in NON_SENSITIVE_FALLBACK_OPTIONS:
-        for opt in options:
-            if target.lower() in opt.strip().lower():
-                return opt
-    return None
-
-
-def _strip_country_code_if_india(phone: str) -> str:
-    cleaned = phone.strip()
-    if cleaned.startswith("+91"):
-        return cleaned[3:].strip()
-    return cleaned
 
 
 def map_greenhouse_values(profile: MasterProfile) -> dict[str, str]:
@@ -128,6 +107,7 @@ async def fill_greenhouse_cdp(
     pdf_path: Path,
     out_dir: Path,
     cdp_url: str = "http://127.0.0.1:9222",
+    qa_passed: bool = True,
 ) -> dict[str, Any]:
     """Attach to isolated visible Chrome/Chromium via CDP, fill safe fields, hard-stop."""
     safe_cdp = verify_localhost_cdp(cdp_url)
@@ -138,11 +118,14 @@ async def fill_greenhouse_cdp(
             "Playwright is not installed. Run `uv sync --extra dev --extra browser` first."
         ) from exc
 
+    adapter = BaseAdapter()
+    router = FieldRouter()
     session = FormSession(job_key=job.job_key)
     values = map_greenhouse_values(profile)
     filled: list[str] = []
     resume_uploaded = False
     screenshot_path: Path | None = None
+    audit_decisions = []
 
     async with async_playwright() as pw:
         browser = await pw.chromium.connect_over_cdp(safe_cdp)
@@ -152,18 +135,15 @@ async def fill_greenhouse_cdp(
         # Wait for Greenhouse's React SPA hydration before interacting with inputs/upload widget.
         with suppress(Exception):
             await page.wait_for_load_state("networkidle", timeout=15000)
-        await page.wait_for_timeout(2000)
+        await adapter.wait_for_hydration(page, timeout_ms=5000)
 
         # OPEN -> INSPECT
         session.transition(FormState.INSPECT)
         expected_parsed = urlparse(str(job.canonical_apply_url))
-        actual_parsed = urlparse(page.url)
         expected_host = (expected_parsed.hostname or "").lower()
-        actual_host = (actual_parsed.hostname or "").lower()
         allowed_hosts = {expected_host} if expected_host else set()
-        if actual_parsed.scheme.lower() != "https" or (
-            actual_host not in allowed_hosts and not is_trusted_greenhouse_host(actual_host)
-        ):
+        host_status, actual_host = adapter.verify_host(page.url, allowed_hosts)
+        if host_status != AdapterStatus.OK and not is_trusted_greenhouse_host(actual_host):
             raise RuntimeError(
                 f"Aborting form fill before typing PII: redirected to untrusted URL {page.url!r} "
                 f"(expected https://{expected_host})."
@@ -171,12 +151,28 @@ async def fill_greenhouse_cdp(
         if actual_host != expected_host:
             session.flagged_fields.append(f"Unexpected redirect host: {actual_host}")
 
+        if await adapter.is_already_applied(page):
+            return {
+                "state": AdapterStatus.ALREADY_APPLIED.value,
+                "filled": [],
+                "flagged_count": 0,
+                "resume_uploaded": False,
+                "checklist": "",
+            }
+        if await adapter.has_visible_captcha(page):
+            session.flagged_fields.append("Visible CAPTCHA detected — solve manually")
+
         labels = await page.eval_on_selector_all(
             "label",
             "els => els.map(e => (e.innerText || '').trim()).filter(Boolean)",
         )
         for label_text in labels:
-            session.classify_field(str(label_text))
+            text_str = str(label_text)
+            is_req = "*" in text_str
+            decision = router.route(text_str, required=is_req)
+            audit_decisions.append(decision)
+            if is_req and decision.action == "NEEDS_USER":
+                session.flagged_fields.append(text_str)
 
         # INSPECT -> MAP -> FILL
         session.transition(FormState.MAP)
@@ -184,24 +180,31 @@ async def fill_greenhouse_cdp(
 
         # If Greenhouse auto-selected +91 country code, avoid double-prefixing "+91".
         page_text = await page.inner_text("body")
-        if "+91" in page_text and values.get("phone", "").startswith("+91"):
-            values["phone"] = _strip_country_code_if_india(values["phone"])
+        values["phone"] = normalize_indian_phone(
+            values.get("phone", ""),
+            has_country_code_prefix=("+91" in page_text),
+        )
 
-        filled_locators: list[tuple[str, Any, str]] = []
+        verified_results = []
         for key, selector, display_name in STANDARD_GREENHOUSE_SELECTORS:
             val = values.get(key, "")
             if not val:
                 continue
-            loc = page.locator(selector).first
-            if await loc.count() > 0:
-                await loc.click()
-                await loc.fill(val)
-                filled_locators.append((display_name, loc, val))
+            res = await adapter.fill_text_verified(
+                page, selector, val, field_id=key, label=display_name
+            )
+            if res.note in {"selector_not_found", "skipped_honeypot"}:
+                continue
+            verified_results.append((display_name, selector, val, res))
 
-        file_input = page.locator("input[type='file']").first
-        if pdf_path.is_file() and await file_input.count() > 0:
-            await file_input.set_input_files(str(pdf_path))
-            # Poll up to 10s for Greenhouse's upload progress bar to show the filename.
+        upload_res = await adapter.upload_resume_verified(
+            page,
+            "input[type='file']",
+            pdf_path,
+            qa_passed=qa_passed,
+            field_id="resume",
+        )
+        if upload_res.verified:
             for _ in range(10):
                 await page.wait_for_timeout(1000)
                 text_now = await page.inner_text("body")
@@ -217,9 +220,10 @@ async def fill_greenhouse_cdp(
                 await country_inp.fill(profile.identity.country)
                 await page.wait_for_timeout(700)
                 c_opts = page.locator("[role='option']:visible")
+                country_fold = fold_unicode(profile.identity.country)
                 for i in range(await c_opts.count()):
                     ct = (await c_opts.nth(i).inner_text()).strip()
-                    if profile.identity.country.lower() in ct.lower() and "+91" in ct:
+                    if country_fold in fold_unicode(ct) and "+91" in ct:
                         await c_opts.nth(i).click()
                         filled.append("Country")
                         break
@@ -242,11 +246,11 @@ async def fill_greenhouse_cdp(
                 await page.wait_for_timeout(1200)
                 opts = page.locator("[role='option']:visible")
                 cnt = await opts.count()
-                city_lower = profile.identity.city.lower()
+                city_fold = fold_unicode(profile.identity.city)
                 selected_loc = False
                 for i in range(cnt):
                     opt_text = (await opts.nth(i).inner_text()).strip()
-                    if city_lower in opt_text.lower():
+                    if city_fold in fold_unicode(opt_text):
                         await opts.nth(i).click()
                         filled.append("Location (City)")
                         selected_loc = True
@@ -264,36 +268,26 @@ async def fill_greenhouse_cdp(
                 if not selected_loc:
                     session.flagged_fields.append(f"Location (City)* — select {city_loc}")
 
-        # Only flag required-looking labels (* / aria-required) so optional noise stays out.
-        required_labels = await page.eval_on_selector_all(
-            "label",
-            "els => els.filter(e => (e.innerText || '').includes('*'))"
-            ".map(e => (e.innerText || '').trim())",
-        )
-        session.flagged_fields = [
-            f
-            for f in session.flagged_fields
-            if any(f.lower() == rl.lower() for rl in required_labels)
-            or "Unexpected redirect" in f
-            or "Location (City)*" in f
-        ]
-
-        # FILL -> VERIFY_FIELDS (re-read actual DOM values — never trust blind fill()!)
+        # FILL -> VERIFY_FIELDS (read-back enforced by BaseAdapter — never trust blind fill()!)
         session.transition(FormState.VERIFY_FIELDS)
-        for display_name, loc, expected_val in filled_locators:
-            actual_val = (await loc.input_value()).strip()
-            if actual_val:
+        for display_name, selector, expected_val, res in verified_results:
+            if res.verified:
                 filled.append(display_name)
             else:
-                # One retry after React re-render settles.
-                await loc.fill(expected_val)
-                if (await loc.input_value()).strip():
+                retry = await adapter.fill_text_verified(
+                    page, selector, expected_val, field_id=display_name, label=display_name
+                )
+                if retry.verified:
                     filled.append(display_name)
                 else:
                     session.flagged_fields.append(f"{display_name} (did not persist after fill)")
 
         body_after = await page.inner_text("body")
-        if pdf_path.name in body_after and "reading 'uploadFile'" not in body_after:
+        if (
+            upload_res.verified
+            and pdf_path.name in body_after
+            and "reading 'uploadFile'" not in body_after
+        ):
             resume_uploaded = True
         else:
             session.flagged_fields.append(
@@ -308,6 +302,7 @@ async def fill_greenhouse_cdp(
         screenshot_path = shot_dir / "final_review.png"
         await page.screenshot(path=str(screenshot_path), full_page=True)
 
+    write_fill_audit(out_dir, audit_decisions)
     checklist = write_review_checklist(
         out_dir,
         job=job,

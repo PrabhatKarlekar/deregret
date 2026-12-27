@@ -98,8 +98,18 @@ CREATE TABLE IF NOT EXISTS company_catalog (
 );
 """
 
+MIGRATION_002_SQL = """
+CREATE TABLE IF NOT EXISTS form_checkpoints (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+    step_name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
 MIGRATIONS: tuple[tuple[int, str, str], ...] = (
     (1, "initial_schema", MIGRATION_001_SQL),
+    (2, "form_checkpoints", MIGRATION_002_SQL),
 )
 
 

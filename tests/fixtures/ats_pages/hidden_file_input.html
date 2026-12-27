@@ -1,0 +1,11 @@
+<!doctype html>
+<html><body>
+  <input id="hidden-resume" type="file" style="display:none;" />
+  <div id="change-flag">waiting</div>
+  <script>
+    const el = document.getElementById('hidden-resume');
+    el.addEventListener('change', () => {
+      document.getElementById('change-flag').textContent = 'changed:' + (el.files[0]?.name || '');
+    });
+  </script>
+</body></html>

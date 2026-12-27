@@ -1,0 +1,10 @@
+<!doctype html>
+<html><head><meta charset="utf-8" /></head><body>
+  <button id="state-btn" onclick="document.getElementById('states').hidden=false">Select State</button>
+  <ul id="states" role="listbox" hidden>
+    <li role="option" onclick="document.getElementById('picked').textContent=this.textContent;document.getElementById('states').hidden=true">Karnataka</li>
+    <li role="option" onclick="document.getElementById('picked').textContent=this.textContent;document.getElementById('states').hidden=true">Mahārāshtra</li>
+    <li role="option" onclick="document.getElementById('picked').textContent=this.textContent;document.getElementById('states').hidden=true">Tamil Nadu</li>
+  </ul>
+  <div id="picked"></div>
+</body></html>

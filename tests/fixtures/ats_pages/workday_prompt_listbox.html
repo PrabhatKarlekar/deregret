@@ -1,0 +1,10 @@
+<!doctype html>
+<html><body>
+  <button id="source-btn" onclick="document.getElementById('lb').hidden=false">Select Source</button>
+  <ul id="lb" role="listbox" hidden>
+    <li role="option" onclick="document.getElementById('picked').textContent=this.textContent;document.getElementById('lb').hidden=true">Bulldogjob.pl</li>
+    <li role="option" onclick="document.getElementById('picked').textContent=this.textContent;document.getElementById('lb').hidden=true">Company Career Site Extended</li>
+    <li role="option" onclick="document.getElementById('picked').textContent=this.textContent;document.getElementById('lb').hidden=true">Company Career Site</li>
+  </ul>
+  <div id="picked"></div>
+</body></html>

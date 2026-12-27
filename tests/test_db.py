@@ -15,7 +15,7 @@ def test_initialize_db_enables_wal_and_is_idempotent(tmp_path: Path) -> None:
     db_path = tmp_path / "data" / "tracker.db"
     mode, applied_first = initialize_db(db_path)
     assert mode.lower() == "wal"
-    assert applied_first == [1]
+    assert applied_first == [1, 2]
     assert stat.S_IMODE(db_path.stat().st_mode) == 0o600
 
     mode_again, applied_second = initialize_db(db_path)
