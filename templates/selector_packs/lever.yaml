@@ -1,0 +1,25 @@
+ats_type: "lever"
+version: "1.0"
+host_patterns:
+  - "jobs.lever.co"
+  - "api.lever.co"
+resume_input: "#resume-upload-input, input[name='resume']"
+autofill_input_exclude: []
+active_step_selector: ""
+next_button: ""
+submit_button_guard: "button[type='submit'], #btn-submit"
+error_banner_selectors:
+  - ".application-error"
+  - "[role='alert']"
+fields:
+  full_name: "input[name='name']"
+  email: "input[name='email']"
+  phone: "input[name='phone']"
+  location: "input[name='location']"
+  org: "input[name='org']"
+  linkedin: "input[name='urls[LinkedIn]']"
+  github: "input[name='urls[GitHub]']"
+  portfolio: "input[name='urls[Portfolio]'], input[name='urls[Other]']"
+notes:
+  - "Lever uses a single full-name input rather than split first/last."
+  - "Watch for visible hCaptcha before final human Submit."

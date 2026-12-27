@@ -1,0 +1,27 @@
+ats_type: "greenhouse"
+version: "1.0"
+host_patterns:
+  - "boards.greenhouse.io"
+  - "job-boards.greenhouse.io"
+  - "boards-api.greenhouse.io"
+resume_input: "input[type='file']"
+autofill_input_exclude: []
+active_step_selector: ""
+next_button: ""
+submit_button_guard: "button[type='submit'], input[type='submit']"
+error_banner_selectors:
+  - ".field-error"
+  - "[role='alert']"
+fields:
+  first_name: "#first_name, input[name='first_name']"
+  last_name: "#last_name, input[name='last_name']"
+  email: "#email, input[name='email'], input[type='email']"
+  phone: "#phone, input[name='phone'], input[type='tel']"
+  country: "#country"
+  location: "#candidate-location, input[aria-label*='Location' i]"
+  linkedin: "input[aria-label*='LinkedIn' i], input[name*='linkedin' i]"
+  github: "input[aria-label*='GitHub' i], input[name*='github' i]"
+  portfolio: "input[aria-label*='Website' i], input[aria-label*='Portfolio' i]"
+notes:
+  - "Strip +91 when country dial code already shows +91."
+  - "Pick exact country option containing 'India' and '+91'."

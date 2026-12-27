@@ -1,0 +1,29 @@
+ats_type: "workday"
+version: "1.0"
+host_patterns:
+  - "*.myworkdayjobs.com"
+resume_input: "input[data-automation-id='file-upload-input-ref'], input[type='file']"
+autofill_input_exclude: []
+active_step_selector: "[data-automation-id='progressBarActiveStep']"
+next_button: "[data-automation-id='pageFooterNextButton']"
+submit_button_guard: "[data-automation-id='pageFooterNextButton']:has-text('Submit')"
+error_banner_selectors:
+  - "[data-automation-id='errorBanner']"
+  - "[role='alert']"
+fields:
+  overlay_accept: "[data-automation-id='legalNoticeAcceptButton']"
+  click_filter_overlay: "[data-automation-id='click_filter']"
+  first_name: "input[data-automation-id='legalNameSection_firstName']"
+  last_name: "input[data-automation-id='legalNameSection_lastName']"
+  address_line_1: "input[data-automation-id='addressSection_addressLine1']"
+  city: "input[data-automation-id='addressSection_city']"
+  postal_code: "input[data-automation-id='addressSection_postalCode']"
+  phone_number: "input[data-automation-id='phone-number']"
+  date_month: "input[data-automation-id='dateSectionMonth-input']"
+  date_day: "input[data-automation-id='dateSectionDay-input']"
+  date_year: "input[data-automation-id='dateSectionYear-input']"
+notes:
+  - "progressBarActiveStep outranks h1/h2/h3; match Review before prior section headings."
+  - "Check plain-text 'Errors Found' in body.innerText (no role='alert')."
+  - "Use NFKD accent-folding on option comparisons (e.g. Maharashtrian diacritics)."
+  - "Fall back to bounding-box center click when click_filter intercepts."
