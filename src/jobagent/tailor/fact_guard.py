@@ -5,7 +5,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from jobagent.models import Confidentiality, EvidenceMap, ExperienceBank, MasterProfile
+from jobagent.models import (
+    MAX_BULLET_CHARS,
+    Confidentiality,
+    EvidenceMap,
+    ExperienceBank,
+    MasterProfile,
+)
 
 _METRIC_RE = re.compile(r"\b\d+(?:\.\d+)?%?(?:ms|s|x|k|m|b|gb|mb|tb|\+)?\b", re.IGNORECASE)
 
@@ -28,7 +34,7 @@ def validate_tailored_resume(
     evidence_map: EvidenceMap,
     rendered_roles: list[dict[str, object]],
     rendered_education: list[dict[str, str]],
-    max_bullet_chars: int = 200,
+    max_bullet_chars: int = MAX_BULLET_CHARS,
 ) -> FactGuardReport:
     """Hard-fail on unmapped bullets, do_not_share leaks, or altered facts/metrics."""
     errors: list[str] = []

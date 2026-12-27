@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path
 
 DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
@@ -18,9 +19,21 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def templates_root() -> Path:
+    """Return the root directory containing bundled templates (master/ and resume templates).
+
+    Prefers package-bundled resources (wheel / `uv tool install`), falling back to the
+    repository root `templates/` directory during editable local development.
+    """
+    bundled = Path(str(resources.files("jobagent").joinpath("templates")))
+    if (bundled / "master").is_dir():
+        return bundled
+    return repo_root() / "templates"
+
+
 def templates_dir() -> Path:
-    """Return the path to non-PII blank master templates inside the repo."""
-    return repo_root() / "templates" / "master"
+    """Return the path to non-PII blank master templates."""
+    return templates_root() / "master"
 
 
 @dataclass(frozen=True, slots=True)

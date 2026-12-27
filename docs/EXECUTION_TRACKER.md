@@ -11,8 +11,8 @@
 | Slice | Spec | Milestone | Status | Primary Deliverable |
 | --- | --- | --- | --- | --- |
 | **S0** | [ADR v3](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) + `docs/specs/*` | Planning | **`[x]` Complete** | Tracker + 4 specs committed as single source of truth |
-| **S1** | [01_M0_M1_FOUNDATION_CLOSEOUT.md](specs/01_M0_M1_FOUNDATION_CLOSEOUT.md) | M0/M1 Closeout | `[ ]` Next | Wheel `templates/`, unified bullet constant, `REPLACE_ME` guard, token matching, `cli.py` split, runbook moved, `scripts/run_phase_a.sh` committed |
-| **S2** | [01_M0_M1_FOUNDATION_CLOSEOUT.md](specs/01_M0_M1_FOUNDATION_CLOSEOUT.md) §5 | M1 Typst | `[ ]` Pending | Typst JSON→PDF backend (`₹` + zero escaping; LaTeX optional) |
+| **S1** | [01_M0_M1_FOUNDATION_CLOSEOUT.md](specs/01_M0_M1_FOUNDATION_CLOSEOUT.md) | M0/M1 Closeout | **`[x]` Complete** | Wheel `templates/` + `resume_ats.tex`, `MAX_BULLET_CHARS=200`, `REPLACE_ME` guard, `tokenize_skill_match`, `cli/` split (< 180 lines/file), runbook moved to `docs/` |
+| **S2** | [01_M0_M1_FOUNDATION_CLOSEOUT.md](specs/01_M0_M1_FOUNDATION_CLOSEOUT.md) §5 | M1 Typst | `[ ]` Next | Typst JSON→PDF backend (`₹` + zero escaping; LaTeX optional) |
 | **S3** | [03_OBSCURA_PHASE_A_INTEGRATION.md](specs/03_OBSCURA_PHASE_A_INTEGRATION.md) | M1/M3 Obscura | `[ ]` Pending | Optional non-stealth `Obscura` check in `doctor.py` + `JSFetcher` + `obscura_fetcher.py` + `jobagent verify-jds` (live-JD YoE re-gating) |
 | **S4** | [02_BASE_ADAPTER_AND_20_FAILURE_MODES.md](specs/02_BASE_ADAPTER_AND_20_FAILURE_MODES.md) | M2 Contract | `[ ]` Pending | `BaseAdapter`, `FieldFillResult`, precedence-ordered `FieldRouter`, NFKD accent-folding, zero-loop guard + offline HTML fixtures covering **all 20 failure modes** |
 | **S5** | [04_INDIA_BOARDS_ASSISTED_WORKFLOW.md](specs/04_INDIA_BOARDS_ASSISTED_WORKFLOW.md) | M4 India Boards | `[ ]` Pending | Keychain vault slots (`linkedin`/`naukri`/`indeed`), origin-allowlisted assisted session guide, 1-click tab clipper → `jobagent import` → external-ATS redirect / human-gated apply |
@@ -36,6 +36,6 @@
 
 ## Current Baseline Snapshot (Verified 2026-12-27)
 
-- **Codebase:** `origin/main` at `72bc1bc`, `40/40 pytest` passing, Ruff clean.
-- **Untracked local files to commit in S1:** `scripts/run_phase_a.sh`, `docs/PRODUCT_ARCHITECTURE_AND_ROADMAP.md` (modified ADR v3), `docs/EXECUTION_TRACKER.md`, `docs/specs/*`.
+- **Codebase:** **S0 + S1 complete** (`44/44 pytest` passing, Ruff clean, offline wheel `init` verified outside repo).
+- **Next Slice:** **S2** (Typst JSON→PDF backend in `Spec 01` §5).
 - **Live Funnel Milestone:** `63` verified `APPLIED` applications across Greenhouse, Ashby, Lever, Amazon A to Z, and 7 Workday tenants; `0` `DISCOVERED` remaining in the pure-India backlog.

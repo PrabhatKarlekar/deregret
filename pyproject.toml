@@ -45,6 +45,9 @@ jobagent = "jobagent.cli:app"
 [tool.hatch.build.targets.wheel]
 packages = ["src/jobagent"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"templates" = "jobagent/templates"
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 from jobagent import doctor
 from jobagent.cli import init_workspace
 from jobagent.config import load_settings
 
+FIXTURES = Path(__file__).parent / "fixtures"
+
 
 def test_doctor_passes_when_healthy(tmp_path: Path, monkeypatch) -> None:
     home = tmp_path / "JobAgent"
     init_workspace(home)
     settings = load_settings(home)
+    # Blank template intentionally ships REPLACE_ME; populate synthetic clean profile.
+    shutil.copy2(FIXTURES / "fake_profile.yaml", settings.paths.master / "profile.yaml")
 
     monkeypatch.setattr(
         doctor,
@@ -63,6 +68,7 @@ def test_doctor_flags_cloud_model_non_loopback_and_insecure_perms(
     results = {r.name: r for r in doctor.run_diagnostics(settings)}
     assert results["security:permissions"].status == "FAIL"
     assert results["security:ollama_host"].status == "FAIL"
+    assert results["vault:placeholders"].status == "FAIL"
 
     # Now test :cloud tag rejection and missing LLM/WARN embed model on loopback host.
     monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:11434")

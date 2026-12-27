@@ -117,7 +117,7 @@ Manual import is supported for LinkedIn, Naukri, or any restricted board (`jobag
 Read the full analysis, open-source comparison (`JobSpy`, `AIHawk`), accuracy/compliance rules, open-core split, and two-phase **Verifiable Credentials (W3C VC / SD-JWT / DigiLocker)** Career Wallet strategy in:
 
 - **[docs/PRODUCT_ARCHITECTURE_AND_ROADMAP.md](docs/PRODUCT_ARCHITECTURE_AND_ROADMAP.md)** — Architecture ADR, OSS comparison & roadmap
-- **[macbook_m5_job_agent_master_runbook.md](macbook_m5_job_agent_master_runbook.md)** — Detailed Apple Silicon setup blueprint & security model
+- **[docs/MACBOOK_M5_MASTER_RUNBOOK.md](docs/MACBOOK_M5_MASTER_RUNBOOK.md)** — Detailed Apple Silicon setup blueprint & security model
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — How to contribute, principles & good first PRs
 
 ---

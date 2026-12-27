@@ -27,6 +27,7 @@ from jobagent.models import (
     JobSource,
     MasterProfile,
     MatchResult,
+    assert_no_placeholders,
 )
 from jobagent.tailor.resume_builder import BuildArtifacts, build_tailored_packet
 
@@ -395,6 +396,7 @@ def prepare_job_packet(
     max_pages: int = 1,
 ) -> tuple[int, BuildArtifacts]:
     """Build verified application packet without overwriting prior versions or status."""
+    assert_no_placeholders(profile, bank)
     if job_ref.isdigit():
         row = conn.execute("SELECT * FROM jobs WHERE id = ?", (int(job_ref),)).fetchone()
     else:

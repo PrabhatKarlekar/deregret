@@ -14,7 +14,8 @@ from typing import Any
 from docx import Document
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from jobagent.config import repo_root
+from jobagent.config import templates_root
+from jobagent.match.skill_match import extract_word_tokens, tokenize_skill_match
 from jobagent.models import (
     Confidentiality,
     EvidenceItem,
@@ -40,7 +41,6 @@ _LATEX_ESCAPES = {
     "^": r"\textasciicircum{}",
 }
 _LATEX_ESCAPE_RE = re.compile("|".join(re.escape(k) for k in _LATEX_ESCAPES))
-_WORD_RE = re.compile(r"[a-z0-9+#.]{2,}")
 
 
 def latex_escape(value: object) -> str:
@@ -79,7 +79,7 @@ def _build_jinja_env(template_dir: Path) -> Environment:
 
 
 def _jd_keywords(job: JobPosting) -> set[str]:
-    return set(_WORD_RE.findall(f"{job.title} {job.jd_text}".lower()))
+    return extract_word_tokens(f"{job.title} {job.jd_text}")
 
 
 def select_verified_bullets(
@@ -90,6 +90,7 @@ def select_verified_bullets(
     max_bullets_per_role: int = 4,
 ) -> tuple[list[dict[str, Any]], EvidenceMap]:
     """Select and rank ONLY public/anonymized master bullets without hallucinating."""
+    jd_full_text = f"{job.title} {job.jd_text}"
     keywords = _jd_keywords(job)
     preferred_ids = set(match.tailoring_strategy) if match else set()
 
@@ -105,8 +106,10 @@ def select_verified_bullets(
 
         def _score_bullet(bullet_obj) -> tuple[int, int, int]:
             in_strategy = 1 if bullet_obj.id in preferred_ids else 0
-            skill_hits = sum(1 for s in bullet_obj.skills if s.lower() in keywords)
-            text_hits = len(set(_WORD_RE.findall(bullet_obj.text.lower())) & keywords)
+            skill_hits = sum(
+                1 for s in bullet_obj.skills if tokenize_skill_match(s, jd_full_text)
+            )
+            text_hits = len(extract_word_tokens(bullet_obj.text) & keywords)
             return (in_strategy, skill_hits, text_hits)
 
         ranked = sorted(eligible, key=_score_bullet, reverse=True)[:max_bullets_per_role]
@@ -150,8 +153,8 @@ def _select_projects(
     keywords = _jd_keywords(job)
 
     def _proj_score(proj) -> int:
-        text = f"{proj.name} {proj.tech_stack} {' '.join(proj.bullets)}".lower()
-        return len(set(_WORD_RE.findall(text)) & keywords)
+        text = f"{proj.name} {proj.tech_stack} {' '.join(proj.bullets)}"
+        return len(extract_word_tokens(text) & keywords)
 
     top = sorted(eligible, key=_proj_score, reverse=True)[:max_projects]
     return [p.model_dump() for p in top]
@@ -414,7 +417,7 @@ def build_tailored_packet(
         encoding="utf-8",
     )
 
-    tpl_dir = template_dir or (repo_root() / "templates")
+    tpl_dir = template_dir or templates_root()
     env = _build_jinja_env(tpl_dir)
     template = env.get_template("resume_ats.tex")
     context = _escape_context(

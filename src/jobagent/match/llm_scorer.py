@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable
 from typing import Any
 
 import httpx
 
+from jobagent.match.skill_match import tokenize_skill_match
 from jobagent.models import (
     ApplicationStatus,
     Confidentiality,
@@ -228,12 +228,6 @@ COMMON_TECH_TERMS: tuple[str, ...] = (
 )
 
 
-def _skill_regex(term: str) -> re.Pattern[str]:
-    escaped = re.escape(term)
-    # Use non-alphanumeric boundaries so C++, C, Go, etc. match safely without false hits.
-    return re.compile(rf"(?<![A-Za-z0-9]){escaped}(?![A-Za-z0-9])", re.IGNORECASE)
-
-
 def _flatten_verified_skills(profile: MasterProfile) -> list[str]:
     seen: set[str] = set()
     ordered: list[str] = []
@@ -250,15 +244,6 @@ def _flatten_verified_skills(profile: MasterProfile) -> list[str]:
     return ordered
 
 
-def _term_present_in_text(term: str, text: str) -> bool:
-    """Case-safe term matching so short language names like 'Go'/'C' avoid English false hits."""
-    if term == "C":
-        return bool(re.search(r"(?<![A-Za-z0-9/])C(?![A-Za-z0-9])", text))
-    if term == "Go":
-        return bool(re.search(r"(?<![A-Za-z0-9])(Go|Golang)(?![A-Za-z0-9])", text))
-    return bool(_skill_regex(term).search(text))
-
-
 def compute_deterministic_skill_diff(
     jd_text: str,
     profile: MasterProfile,
@@ -270,7 +255,7 @@ def compute_deterministic_skill_diff(
     matched: list[str] = []
     matched_lower: set[str] = set()
     for skill in verified:
-        if _term_present_in_text(skill, jd_text):
+        if tokenize_skill_match(skill, jd_text):
             matched.append(skill)
             matched_lower.add(skill.lower())
 
@@ -282,7 +267,7 @@ def compute_deterministic_skill_diff(
         # Handle alias like "Kafka" matching verified "Apache Kafka".
         if any(t_low in v for v in matched_lower):
             continue
-        if _term_present_in_text(term, jd_text):
+        if tokenize_skill_match(term, jd_text):
             missing.append(term)
 
     return matched, missing

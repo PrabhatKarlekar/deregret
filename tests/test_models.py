@@ -10,13 +10,16 @@ import yaml
 from pydantic import ValidationError
 
 from jobagent.models import (
+    MAX_BULLET_CHARS,
     ApplicationStatus,
     Confidentiality,
     DimensionScores,
     ExperienceBank,
+    ExperienceBullet,
     JobPosting,
     MasterProfile,
     MatchResult,
+    assert_no_placeholders,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -100,3 +103,37 @@ def test_salary_range_validation_and_extra_field_rejection() -> None:
 
 def test_application_status_separates_pending_from_applied() -> None:
     assert ApplicationStatus.SUBMITTED_PENDING != ApplicationStatus.APPLIED
+
+
+def test_bullet_max_length_matches_constant_and_placeholder_guard() -> None:
+    assert MAX_BULLET_CHARS == 200
+    ok_bullet = ExperienceBullet(
+        id="B1",
+        text="a" * MAX_BULLET_CHARS,
+        evidence="PR #1",
+        confidentiality=Confidentiality.PUBLIC,
+    )
+    assert len(ok_bullet.text) == MAX_BULLET_CHARS
+
+    with pytest.raises(ValidationError):
+        ExperienceBullet(
+            id="B2",
+            text="a" * (MAX_BULLET_CHARS + 1),
+            evidence="PR #2",
+            confidentiality=Confidentiality.PUBLIC,
+        )
+
+    profile = MasterProfile.model_validate(
+        yaml.safe_load((FIXTURES / "fake_profile.yaml").read_text(encoding="utf-8"))
+    )
+    assert_no_placeholders(profile)
+
+    placeholder_profile = profile.model_copy(
+        update={
+            "identity": profile.identity.model_copy(
+                update={"linkedin_url": "https://linkedin.com/in/replace_me"}
+            )
+        }
+    )
+    with pytest.raises(ValueError, match=r"identity\.linkedin_url"):
+        assert_no_placeholders(placeholder_profile)

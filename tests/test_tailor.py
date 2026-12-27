@@ -174,3 +174,110 @@ def test_docx_includes_projects_publications_certifications_and_categories(tmp_p
     assert "Hidden Secret" not in docx_text
     assert "Distributed ML Paper" in docx_text
     assert "Security Basics" in docx_text
+
+
+def test_fact_guard_bullet_limit_and_punctuation_safe_selection() -> None:
+    from jobagent.models import MAX_BULLET_CHARS, Confidentiality, ExperienceBullet
+    from jobagent.tailor.resume_builder import select_verified_bullets
+
+    profile, bank, job = _load_fake_vault()
+    exact_200 = "b" * MAX_BULLET_CHARS
+    too_long_201 = "b" * (MAX_BULLET_CHARS + 1)
+
+    bank_200 = bank.model_copy(
+        update={
+            "experiences": [
+                bank.experiences[0].model_copy(
+                    update={
+                        "bullets": [
+                            ExperienceBullet(
+                                id="B-LEN",
+                                text=exact_200,
+                                evidence="PR",
+                                confidentiality=Confidentiality.PUBLIC,
+                            )
+                        ]
+                    }
+                )
+            ]
+        }
+    )
+    role_ok = {
+        "id": bank.experiences[0].id,
+        "employer": bank.experiences[0].employer,
+        "title": bank.experiences[0].title,
+        "start_date": bank.experiences[0].start_date,
+        "end_date": bank.experiences[0].end_date,
+        "bullets": [exact_200],
+    }
+    ev_ok = EvidenceMap(
+        job_key=job.job_key,
+        items=[
+            EvidenceItem(
+                generated_bullet=exact_200,
+                source_exp_id=bank.experiences[0].id,
+                source_bullet_id="B-LEN",
+            )
+        ],
+    )
+    assert validate_tailored_resume(
+        profile=profile,
+        bank=bank_200,
+        evidence_map=ev_ok,
+        rendered_roles=[role_ok],
+        rendered_education=[e.model_dump() for e in profile.education],
+    ).passed
+
+    ev_bad = EvidenceMap(
+        job_key=job.job_key,
+        items=[
+            EvidenceItem(
+                generated_bullet=too_long_201,
+                source_exp_id=bank.experiences[0].id,
+                source_bullet_id="B-LEN",
+            )
+        ],
+    )
+    rep_bad = validate_tailored_resume(
+        profile=profile,
+        bank=bank_200,
+        evidence_map=ev_bad,
+        rendered_roles=[{**role_ok, "bullets": [too_long_201]}],
+        rendered_education=[e.model_dump() for e in profile.education],
+    )
+    assert not rep_bad.passed
+    assert any(f"exceeds {MAX_BULLET_CHARS} chars" in e for e in rep_bad.errors)
+
+    # Punctuation-safe ranking: "We write Rust." must pick the Rust bullet over generic ones.
+    rust_bank = bank.model_copy(
+        update={
+            "experiences": [
+                bank.experiences[0].model_copy(
+                    update={
+                        "bullets": [
+                            ExperienceBullet(
+                                id="B-GEN",
+                                text="Improved platform reliability across services.",
+                                skills=["Java"],
+                                evidence="PR 1",
+                                confidentiality=Confidentiality.PUBLIC,
+                            ),
+                            ExperienceBullet(
+                                id="B-RUST",
+                                text="Implemented packet verifier in Rust.",
+                                skills=["Rust"],
+                                evidence="PR 2",
+                                confidentiality=Confidentiality.PUBLIC,
+                            ),
+                        ]
+                    }
+                )
+            ]
+        }
+    )
+    rust_job = job.model_copy(update={"title": "Systems Engineer", "jd_text": "We write Rust."})
+    roles, ev_map = select_verified_bullets(
+        job=rust_job, bank=rust_bank, max_bullets_per_role=1
+    )
+    assert ev_map.items[0].source_bullet_id == "B-RUST"
+    assert "Rust" in roles[0]["bullets"][0]

@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
+MAX_BULLET_CHARS = 200
+
 
 class StrictModel(BaseModel):
     """Base schema rejecting unknown fields so drift fails fast."""
@@ -177,7 +179,7 @@ class MasterProfile(StrictModel):
 class ExperienceBullet(StrictModel):
     id: str = Field(min_length=1)
     focus: list[str] = Field(default_factory=list)
-    text: str = Field(min_length=1, max_length=260)
+    text: str = Field(min_length=1, max_length=MAX_BULLET_CHARS)
     skills: list[str] = Field(default_factory=list)
     evidence: str = Field(min_length=1)
     metrics_verified: bool = False
@@ -283,3 +285,56 @@ class UserCorrection(StrictModel):
     rule_text: str = Field(min_length=1)
     verified_by_user: bool = True
     active: bool = True
+
+
+_PLACEHOLDER_MARKER = "replace_me"
+
+
+def find_placeholder_fields(
+    profile: MasterProfile,
+    bank: ExperienceBank | None = None,
+) -> list[str]:
+    """Return dotted field names that still contain unpopulated REPLACE_ME placeholders."""
+    flagged: list[str] = []
+    ident = profile.identity
+    for field_name in (
+        "full_name",
+        "email",
+        "phone",
+        "address_line_1",
+        "city",
+        "state",
+        "country",
+        "linkedin_url",
+        "github_url",
+        "portfolio_url",
+        "scholar_url",
+        "orcid_url",
+    ):
+        value = str(getattr(ident, field_name, ""))
+        if _PLACEHOLDER_MARKER in value.lower():
+            flagged.append(f"identity.{field_name}")
+
+    if bank is not None:
+        for exp in bank.experiences:
+            for field_name in ("employer", "title", "location"):
+                if _PLACEHOLDER_MARKER in str(getattr(exp, field_name, "")).lower():
+                    flagged.append(f"experience.{exp.id}.{field_name}")
+            for bullet in exp.bullets:
+                if _PLACEHOLDER_MARKER in bullet.text.lower():
+                    flagged.append(f"experience.{exp.id}.{bullet.id}.text")
+    return flagged
+
+
+def assert_no_placeholders(
+    profile: MasterProfile,
+    bank: ExperienceBank | None = None,
+) -> None:
+    """Raise ValueError if any identity/experience field still contains REPLACE_ME."""
+    flagged = find_placeholder_fields(profile, bank)
+    if flagged:
+        raise ValueError(
+            "Unpopulated REPLACE_ME placeholder(s) found in master vault: "
+            + ", ".join(flagged)
+            + ". Edit $JOBAGENT_HOME/master/ before running prepare/fill."
+        )

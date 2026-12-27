@@ -10,10 +10,10 @@
 
 - **Problem:** `pyproject.toml` only ships `packages = ["src/jobagent"]`, and `src/jobagent/config.py:21` reads `repo_root() / "templates" / "master"`. Running `uv tool install` from a wheel fails `jobagent init`.
 - **Design:**
-  1. Copy or move `templates/master/` into `src/jobagent/templates/master/` (single source of truth) — OR configure Hatchling `force-include` into `jobagent/templates/master`.
-  2. Prefer `importlib.resources.files("jobagent").joinpath("templates/master")` in `config.py:templates_dir()`, with repo-root fallback only if running editable without install.
-  3. Add offline test building/checking `templates_dir()` contains `profile.yaml`, `experience_bank.yaml`, `preferences.yaml`, `target_companies.yaml`, `rules.yaml`, and valid JSON `answer_bank.json`.
-- **Exit Criterion:** `uv build` wheel contains all 6 blank template files; `jobagent init` works from a temp directory outside the repo.
+  1. Configure Hatchling `force-include` in `pyproject.toml` to bundle all of `templates/` (`master/*` **and** `resume_ats.tex` — catching the hidden `prepare` dependency too!) into `jobagent/templates`.
+  2. Prefer `importlib.resources.files("jobagent").joinpath("templates")` in `config.py:templates_root()` / `templates_dir()`, with repo-root fallback during editable local development.
+  3. Add offline test verifying `templates_dir()` contains `profile.yaml`, `experience_bank.yaml`, `preferences.yaml`, `target_companies.yaml`, `rules.yaml`, and valid JSON `answer_bank.json`, plus `resume_ats.tex`.
+- **Exit Criterion:** `uv build` wheel contains all 6 blank template files + `resume_ats.tex`; `jobagent init` works from a temp directory outside the repo.
 
 ---
 

@@ -352,3 +352,16 @@ def test_strict_remote_scope_and_india_only_gate() -> None:
     )
     assert not uk_visa.passed and not uk_visa.unknown_eligibility
     assert any(g.startswith("location_disallowed:") for g in uk_visa.failed_gates)
+
+
+def test_punctuation_safe_tokenize_skill_match() -> None:
+    from jobagent.match.skill_match import tokenize_skill_match
+
+    assert tokenize_skill_match("Rust", "We write Rust.")
+    assert not tokenize_skill_match("Rust", "Trust is essential for teams.")
+    assert tokenize_skill_match("C++", "Experience with C++, Linux, and networking.")
+    assert not tokenize_skill_match("C", "Experience with C++, Linux, and networking.")
+    assert tokenize_skill_match("Node.js", "Backend stack includes Node.js.")
+    assert not tokenize_skill_match("Go", "We are going to scale quickly.")
+    assert tokenize_skill_match("Go", "Services written in Go.")
+    assert tokenize_skill_match("PostgreSQL", "Databases: (PostgreSQL) and Redis.")

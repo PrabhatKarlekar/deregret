@@ -4,7 +4,7 @@ editorial_rules:
   - "NEVER imply 'expert' or 'mastery' for skills listed under intermediate or familiar."
   - "NEVER include any bullet marked confidentiality: do_not_share."
   - "Use JD wording ONLY when semantically equivalent to a verified skill in profile.yaml."
-  - "Keep bullets <= 160 characters; lead with an action verb; target a 1-page ATS PDF."
+  - "Keep bullets <= 200 characters (aim for <= 160 for crisp 1-page ATS fit); lead with an action verb; target a 1-page ATS PDF."
   - "Do not promote any AI-generated wording into master/ without explicit user approval."
 
 forbidden_in_llm_context:

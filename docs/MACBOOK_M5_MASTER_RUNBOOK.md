@@ -1,6 +1,10 @@
 # MacBook Air M5 — Local AI Job Agent Master Runbook
 
-> **Merged & Upgraded Blueprint (v2.1)** — Synthesizes `macbook_m5_job_agent_setup_runbook_gem.pages` and `macbook_m5_job_agent_setup_runbook_chatgpt.pages`, resolving conflicts, fixing subtle engineering/security bugs, separating **code** from **private runtime state**, and incorporating live verification against your Mac and upstream repositories.
+> **Archived Setup Blueprint (v2.1 — Superseded for Active Development):**  
+> For current architecture, the **₹0 M0–M5 roadmap**, `Obscura` evaluation, and 20 live failure modes, read **[PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md)** (ADR v3) and **[EXECUTION_TRACKER.md](EXECUTION_TRACKER.md)**. For live CLI usage, read **[../README.md](../README.md)**.  
+> *Note:* Later sections retain historical draft comparisons (`tectonic`, `poppler`, `qwen3-vl:4b`); active code uses `qwen3.5:4b` (default) / `qwen3.5:9b` (Phase A solo), `pdflatex` + pure-Python `pypdf` (Typst backend scheduled in S2), and strict code/vault separation (`<repo>/deregret/` vs. `$JOBAGENT_HOME`).
+
+> **Merged & Upgraded Blueprint (v2.1)** — Synthesizes the two initial Apple Silicon setup drafts, resolving conflicts, fixing subtle engineering/security bugs, separating **code** from **private runtime state**, and incorporating live verification against your Mac and upstream repositories.
 >
 > **Prepared:** 24 December 2026 | **Target:** Apple Silicon MacBook Air M5 · 16 GB unified memory · ~316 GiB free disk | **Model Budget:** ₹0 (local-only inference, zero paid API keys) | **Use:** Personal, non-commercial
 
@@ -279,28 +283,21 @@ Keep **version-controlled source code** completely separate from **private candi
 # 1. Confirm FileVault is ON (run in Terminal; if off, enable in System Settings → Privacy & Security)
 fdesetup status
 
-# 2. Install ONLY the missing Homebrew packages (ollama, uv, node, git, sqlite3 already present!)
-brew install tectonic poppler
-# Optional (only if you want gh release download for sandbox checks):
-# brew install gh
-
-# Verify tools
-tectonic --version
-pdfinfo -v 2>&1 | head -n 1
-pdftotext -v 2>&1 | head -n 1
+# 2. PDF tooling — active code uses existing MacTeX pdflatex + pure-Python pypdf
+#    (Typst backend is planned in Slice S2 so MacTeX becomes optional)
+which pdflatex || true
 
 # 3. Verify existing Ollama API is local-only and pull baseline models
 curl -fsS http://127.0.0.1:11434/api/tags
 ollama pull nomic-embed-text
-ollama pull qwen3-vl:4b
+ollama pull qwen3.5:4b
 ollama list
 
-# 4. Run factual grounding smoke test on qwen3-vl:4b
-ollama run qwen3-vl:4b "Summarize this JD excerpt strictly without inventing requirements: 'Need Python, PostgreSQL, Linux. Nice to have: Kubernetes.' Output JSON with required and preferred arrays."
+# 4. Run factual grounding smoke test on qwen3.5:4b
+ollama run qwen3.5:4b "Summarize this JD excerpt strictly without inventing requirements: 'Need Python, PostgreSQL, Linux. Nice to have: Kubernetes.' Output JSON with required and preferred arrays."
 
-# 5. Create workspace and lock down the ENTIRE root tree
-mkdir -p "$HOME/JobAgent"/{master,templates,scripts,src/jobagent/{discover,match,tailor,apply/adapters,learning},data/recipes,applications,logs,backups,sandbox,browser-profile}
-chmod 700 "$HOME/JobAgent"
+# 5. Initialize private runtime vault OUTSIDE the Git checkout (recommended: `make init`)
+uv run --no-sync jobagent init
 chmod -R go-rwx "$HOME/JobAgent"
 
 # Exclude volatile session cookies & logs from Time Machine backups
@@ -730,25 +727,25 @@ CREATE TABLE IF NOT EXISTS company_catalog (
 ### 12.1 CLI Design Contract *(Build Target — Not Pre-Installed Software)*
 
 ```bash
-jobagent doctor             # Verify Ollama localhost, models, FileVault reminder, perms, DB, poppler, tectonic, lockfile
+jobagent doctor             # Verify Ollama localhost, models, FileVault, perms, DB, PDF compiler, pypdf
 jobagent import             # Import manual LinkedIn/Naukri/referral URL + JD text safely
-jobagent scan               # Discovery only (HiringCafe MCP + ATS feeds + permitted JobSpy)
+jobagent scan               # Discovery only (HiringCafe MCP + ATS feeds + extra public platforms)
 jobagent rank               # Normalize, dedup, hard gates, Pass-1 embeddings, Pass-2 rubric
-jobagent prepare JOB-001    # Tailored PDF/DOCX + cover letter + evidence_map + fact_guard + poppler QA
-jobagent chrome             # Launch isolated Chrome (127.0.0.1:9222)
+jobagent prepare JOB-001    # Tailored PDF/DOCX + evidence_map + fact_guard + pypdf QA
 jobagent fill JOB-001       # Visible form-fill state machine; stops hard at REVIEW
 jobagent review             # Show queue waiting for review / SUBMITTED_PENDING verification
 jobagent learn              # Save approved Q&A, corrections, and updated recipes
 jobagent track JOB-001      # Record APPLIED (with confirmation evidence), INTERVIEW, REJECTED, etc.
+jobagent sweep-gates        # Offline re-evaluation of Pass-0 hard gates (0 GPU)
 jobagent report             # Daily/weekly funnel & interview conversion by source and resume focus
 ```
 
 > **Explicitly omitted:** `jobagent apply-all` and any hidden auto-submit flag.
 
-### 12.2 `~/JobAgent/Makefile`
+### 12.2 Repository `Makefile` (Actual Commands)
 
 ```makefile
-CLI = .venv/bin/python -m jobagent.cli
+CLI = uv run --no-sync jobagent
 
 doctor:
 	$(CLI) doctor
@@ -756,9 +753,8 @@ scan:
 	$(CLI) scan
 rank:
 	$(CLI) rank
-prepare-batch:
-	$(CLI) prepare --min-score 80
-prep: scan rank prepare-batch
+prepare-one:
+	$(CLI) prepare $(JOB_ID)
 chrome:
 	./scripts/launch_job_chrome.sh
 review:

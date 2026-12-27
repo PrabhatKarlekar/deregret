@@ -12,9 +12,11 @@ from typing import Literal
 from urllib.parse import urlparse
 
 import httpx
+import yaml
 
 from jobagent.config import Settings, has_group_or_other_access
 from jobagent.db import initialize_db
+from jobagent.models import ExperienceBank, MasterProfile, find_placeholder_fields
 
 Status = Literal["PASS", "WARN", "FAIL"]
 MIN_FREE_DISK_GB = 50.0
@@ -112,6 +114,46 @@ def _probe_memory_bytes() -> int | None:
         return int(out.strip())
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def _probe_vault_placeholders(master_dir: Path) -> CheckResult:
+    profile_path = master_dir / "profile.yaml"
+    bank_path = master_dir / "experience_bank.yaml"
+    if not profile_path.is_file():
+        return CheckResult(
+            name="vault:placeholders",
+            status="WARN",
+            detail="profile.yaml not found (run `jobagent init`).",
+        )
+    try:
+        profile = MasterProfile.model_validate(
+            yaml.safe_load(profile_path.read_text(encoding="utf-8")) or {}
+        )
+        bank = (
+            ExperienceBank.model_validate(
+                yaml.safe_load(bank_path.read_text(encoding="utf-8")) or {}
+            )
+            if bank_path.is_file()
+            else None
+        )
+    except Exception as exc:
+        return CheckResult(
+            name="vault:placeholders",
+            status="FAIL",
+            detail=f"Master vault schema error: {type(exc).__name__}",
+        )
+    flagged = find_placeholder_fields(profile, bank)
+    if flagged:
+        return CheckResult(
+            name="vault:placeholders",
+            status="FAIL",
+            detail=f"Unpopulated REPLACE_ME field(s): {', '.join(flagged)}",
+        )
+    return CheckResult(
+        name="vault:placeholders",
+        status="PASS",
+        detail="No REPLACE_ME placeholders found in master vault.",
+    )
 
 
 def _probe_ollama_tags(ollama_host: str) -> tuple[bool, set[str], str]:
@@ -220,6 +262,7 @@ def run_diagnostics(settings: Settings) -> list[CheckResult]:
                     detail="All 6 master vault files present.",
                 )
             )
+        results.append(_probe_vault_placeholders(settings.paths.master))
 
         # 3. SQLite WAL check (only if initialized)
         if settings.paths.db_path.exists():
