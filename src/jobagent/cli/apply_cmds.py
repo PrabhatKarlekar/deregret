@@ -23,6 +23,11 @@ def prepare(
     job_ref: str = typer.Argument(..., help="Numeric job ID or canonical job_key."),
     max_pages: int = typer.Option(1, "--max-pages", min=1, max=2),
     docx: bool = typer.Option(True, "--docx/--no-docx"),
+    pdf_backend: str = typer.Option(
+        "auto",
+        "--pdf-backend",
+        help="PDF renderer: auto (prefers typst) | typst | latex.",
+    ),
 ) -> None:
     """Build grounded tailored PDF (+ optional DOCX), evidence_map.json, and QA checks."""
     settings = load_settings()
@@ -41,6 +46,7 @@ def prepare(
                     apps_dir=settings.paths.applications,
                     write_docx=docx,
                     max_pages=max_pages,
+                    pdf_backend=pdf_backend,
                 )
             finally:
                 conn.close()
@@ -48,7 +54,9 @@ def prepare(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
 
-    console.print(f"[green]Prepared JOB-{job_id:04d}:[/] {artifacts.out_dir}")
+    console.print(
+        f"[green]Prepared JOB-{job_id:04d} ({artifacts.pdf_backend}):[/] {artifacts.out_dir}"
+    )
     console.print(f"  fact_guard={'PASS' if artifacts.fact_guard.passed else 'FAIL'}")
     console.print(
         f"  pdf_qa={'PASS' if artifacts.pdf_qa.passed else 'FAIL'} "

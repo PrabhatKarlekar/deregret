@@ -27,8 +27,15 @@ def test_doctor_passes_when_healthy(tmp_path: Path, monkeypatch) -> None:
     )
     monkeypatch.setattr(
         doctor,
+        "_probe_typst_backend",
+        lambda: doctor.CheckResult("pdf:typst", "PASS", "typst (Python wheel)"),
+    )
+    monkeypatch.setattr(
+        doctor,
         "_probe_latex_compiler",
-        lambda: doctor.CheckResult("pdf:latex", "PASS", "/Library/TeX/texbin/pdflatex"),
+        lambda typst_ready=False: doctor.CheckResult(
+            "pdf:latex", "PASS", "/Library/TeX/texbin/pdflatex"
+        ),
     )
     monkeypatch.setattr(
         doctor,
@@ -82,3 +89,12 @@ def test_doctor_flags_cloud_model_non_loopback_and_insecure_perms(
     assert results2["security:no_cloud_models"].status == "FAIL"
     assert results2["ollama:llm_model"].status == "FAIL"
     assert results2["ollama:embed_model"].status == "WARN"
+
+
+def test_doctor_treats_missing_latex_as_optional_when_typst_present(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    monkeypatch.setattr(doctor.Path, "is_file", lambda self: False)
+    res_with_typst = doctor._probe_latex_compiler(typst_ready=True)
+    assert res_with_typst.status == "PASS"
+    res_without_typst = doctor._probe_latex_compiler(typst_ready=False)
+    assert res_without_typst.status == "FAIL"

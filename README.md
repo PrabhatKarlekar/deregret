@@ -36,7 +36,7 @@ $JOBAGENT_HOME/           # Private runtime vault (default ~/JobAgent/, chmod 70
 
 - **Python 3.12** and [`uv`](https://docs.astral.sh/uv/)
 - **Local LLM (Phase A ranking):** [Ollama](https://ollama.com/) bound to `127.0.0.1:11434` with `nomic-embed-text` + a local instruct model (e.g., `qwen3.5:9b` on 16 GB RAM, or `qwen3.5:4b` for lighter memory)
-- **PDF compilation (for `prepare`):** `pdflatex` (e.g., MacTeX / BasicTeX) — *Typst migration planned*
+- **PDF compilation (for `prepare`):** **Bundled automatically via `typst`** (sub-second JSON→PDF with full `₹` and special-char support; MacTeX `pdflatex` is now an optional `--pdf-backend latex` fallback)
 - **Browser automation (optional `--extra browser`):** Playwright Chromium (never attach to your personal browser profile)
 
 *(Running `make check` for offline development and unit tests requires **only** Python 3.12 + `uv`.)*

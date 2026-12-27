@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from pathlib import Path
 
+import pytest
 import yaml
 
 from jobagent.match.normalize import normalize_job
@@ -92,6 +94,13 @@ def test_fact_guard_blocks_do_not_share_and_hallucinated_metrics() -> None:
 
 
 def test_build_tailored_packet_compiles_real_one_page_pdf(tmp_path: Path) -> None:
+    from jobagent.tailor.resume_builder import find_latex_compiler
+
+    try:
+        find_latex_compiler()
+    except RuntimeError:
+        pytest.skip("Optional LaTeX compiler not installed in this environment.")
+
     profile, bank, job = _load_fake_vault()
     before_profile = hashlib.sha256((FIXTURES / "fake_profile.yaml").read_bytes()).hexdigest()
     before_bank = hashlib.sha256((FIXTURES / "fake_experience_bank.yaml").read_bytes()).hexdigest()
@@ -104,11 +113,14 @@ def test_build_tailored_packet_compiles_real_one_page_pdf(tmp_path: Path) -> Non
         out_dir=out_dir,
         write_docx=True,
         max_pages=1,
+        pdf_backend="latex",
     )
+    assert artifacts.pdf_backend == "latex"
     assert artifacts.fact_guard.passed
     assert artifacts.pdf_qa.passed, artifacts.pdf_qa.errors
     assert artifacts.pdf_qa.page_count == 1
     assert artifacts.pdf_path.is_file()
+    assert artifacts.tex_path is not None
     assert artifacts.docx_path is not None and artifacts.docx_path.is_file()
     assert artifacts.evidence_map_path.is_file()
     assert "do_not_share" not in artifacts.tex_path.read_text(encoding="utf-8")
@@ -120,6 +132,101 @@ def test_build_tailored_packet_compiles_real_one_page_pdf(tmp_path: Path) -> Non
     after_bank = hashlib.sha256((FIXTURES / "fake_experience_bank.yaml").read_bytes()).hexdigest()
     assert after_profile == before_profile
     assert after_bank == before_bank
+
+
+def test_typst_backend_renders_one_page_pdf_with_rupee_and_special_chars(tmp_path: Path) -> None:
+    from pypdf import PdfReader
+
+    from jobagent.models import (
+        CertificationEntry,
+        Confidentiality,
+        ExperienceBullet,
+        ProjectEntry,
+        PublicationEntry,
+    )
+
+    profile, bank, job = _load_fake_vault()
+    special_bullet = "Saved ₹12,00,000/yr at 100% uptime; C++ & Python_3 $5 #1 {ok} ~ ^ \\end."
+    rich_profile = profile.model_copy(
+        update={
+            "skill_categories": {"Languages": ["Python", "C++", "Rust"]},
+            "projects": [
+                ProjectEntry(
+                    id="P1",
+                    name="Rupee Tracker",
+                    tech_stack="Python & Typst",
+                    date="2026",
+                    url="https://example.invalid/demo",
+                    bullets=["Processed ₹50,000 test invoices with 99% accuracy."],
+                ),
+                ProjectEntry(
+                    id="P2",
+                    name="Hidden Secret Project",
+                    confidentiality=Confidentiality.DO_NOT_SHARE,
+                    bullets=["Never leak this secret."],
+                ),
+            ],
+            "publications": [
+                PublicationEntry(
+                    title="Systems Paper", venue="IEEE", year="2025", status="Published"
+                )
+            ],
+            "certifications": [
+                CertificationEntry(issuer="Institute", name="Security Basics", date="2026")
+            ],
+        }
+    )
+    rich_bank = bank.model_copy(
+        update={
+            "experiences": [
+                bank.experiences[0].model_copy(
+                    update={
+                        "bullets": [
+                            ExperienceBullet(
+                                id="EXP-001-SPECIAL",
+                                text=special_bullet,
+                                skills=["Python", "C++"],
+                                evidence="Audit report",
+                                metrics_verified=True,
+                                confidentiality=Confidentiality.PUBLIC,
+                            ),
+                            *bank.experiences[0].bullets,
+                        ]
+                    }
+                )
+            ]
+        }
+    )
+
+    t0 = time.perf_counter()
+    artifacts = build_tailored_packet(
+        job=job,
+        profile=rich_profile,
+        bank=rich_bank,
+        out_dir=tmp_path / "JOB-TYPST",
+        write_docx=True,
+        max_pages=1,
+        pdf_backend="typst",
+    )
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 5.0
+    assert artifacts.pdf_backend == "typst"
+    assert artifacts.json_path is not None and artifacts.json_path.is_file()
+    assert artifacts.typ_path is not None and artifacts.typ_path.is_file()
+    assert artifacts.tex_path is None
+    assert artifacts.fact_guard.passed
+    assert artifacts.pdf_qa.passed, artifacts.pdf_qa.errors
+    assert artifacts.pdf_qa.page_count == 1
+    assert "typst" in artifacts.diff_report_path.read_text(encoding="utf-8")
+
+    extracted = "\n".join(
+        page.extract_text() or "" for page in PdfReader(str(artifacts.pdf_path)).pages
+    )
+    for token in ("₹12,00,000", "100%", "C++", "Python_3", "$5", "#1", "{ok}", "\\end"):
+        assert token in extracted, f"Missing {token!r} in extracted Typst PDF text: {extracted!r}"
+    assert "Hidden Secret Project" not in extracted
+    assert "confidential internal fraud-rule" not in extracted
+    assert "Hidden Secret Project" not in artifacts.json_path.read_text(encoding="utf-8")
 
 
 def test_docx_includes_projects_publications_certifications_and_categories(tmp_path: Path) -> None:

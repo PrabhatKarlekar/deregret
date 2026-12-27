@@ -48,3 +48,4 @@ def test_templates_root_contains_all_six_master_files_and_resume_template() -> N
     parsed_bank = json.loads((master / "answer_bank.json").read_text(encoding="utf-8"))
     assert isinstance(parsed_bank, (list, dict))
     assert (templates_root() / "resume_ats.tex").is_file()
+    assert (templates_root() / "resume" / "default.typ").is_file()

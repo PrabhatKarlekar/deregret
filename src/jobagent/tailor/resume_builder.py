@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shutil
@@ -9,7 +10,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from docx import Document
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
@@ -46,6 +47,38 @@ _LATEX_ESCAPE_RE = re.compile("|".join(re.escape(k) for k in _LATEX_ESCAPES))
 def latex_escape(value: object) -> str:
     """Escape LaTeX special characters safely in a single non-cascading pass."""
     return _LATEX_ESCAPE_RE.sub(lambda match: _LATEX_ESCAPES[match.group(0)], str(value))
+
+
+PdfBackend = Literal["auto", "typst", "latex"]
+
+
+def find_typst_backend() -> tuple[str, Path | None]:
+    """Locate Typst runtime (prefers bundled Python `typst` wheel, then `typst` CLI)."""
+    if importlib.util.find_spec("typst") is not None:
+        return "python", None
+    found = shutil.which("typst")
+    if found:
+        return "cli", Path(found)
+    raise RuntimeError("Typst backend not found (install Python package `typst` or `typst` CLI).")
+
+
+def resolve_pdf_backend(requested: str = "auto") -> Literal["typst", "latex"]:
+    """Resolve `auto|typst|latex` to a concrete installed PDF backend."""
+    mode = requested.lower().strip()
+    if mode not in {"auto", "typst", "latex"}:
+        raise ValueError(f"Unsupported pdf_backend {requested!r} (expected auto|typst|latex).")
+    if mode == "typst":
+        find_typst_backend()
+        return "typst"
+    if mode == "latex":
+        find_latex_compiler()
+        return "latex"
+    try:
+        find_typst_backend()
+        return "typst"
+    except RuntimeError:
+        find_latex_compiler()
+        return "latex"
 
 
 def find_latex_compiler() -> tuple[str, Path]:
@@ -244,6 +277,106 @@ def _escape_context(
     }
 
 
+def _build_raw_context(
+    profile: MasterProfile,
+    rendered_roles: list[dict[str, Any]],
+    rendered_education: list[dict[str, str]],
+    rendered_projects: list[dict[str, Any]],
+    summary: str,
+) -> dict[str, Any]:
+    """Build un-escaped structured resume context suitable for Typst JSON rendering."""
+    all_skills = list(
+        profile.skills_verified.advanced
+        + profile.skills_verified.intermediate
+        + profile.skills_verified.familiar
+    )
+    categories = {cat: list(items) for cat, items in profile.skill_categories.items() if items}
+    return {
+        "identity": {
+            "full_name": profile.identity.full_name,
+            "email": profile.identity.email,
+            "phone": profile.identity.phone,
+            "city": profile.identity.city,
+            "country": profile.identity.country,
+            "linkedin_url": profile.identity.linkedin_url,
+            "github_url": profile.identity.github_url,
+            "portfolio_url": profile.identity.portfolio_url,
+            "scholar_url": profile.identity.scholar_url,
+        },
+        "summary": summary,
+        "skill_categories": categories,
+        "all_skills": all_skills,
+        "experience": [
+            {
+                "title": str(r["title"]),
+                "employer": str(r["employer"]),
+                "start_date": str(r["start_date"]),
+                "end_date": str(r["end_date"]),
+                "location": str(r["location"]),
+                "bullets": [str(b) for b in r["bullets"]],
+            }
+            for r in rendered_roles
+        ],
+        "projects": [
+            {
+                "name": str(p["name"]),
+                "tech_stack": str(p.get("tech_stack", "")),
+                "date": str(p.get("date", "")),
+                "url": str(p.get("url", "")),
+                "bullets": [str(b) for b in p.get("bullets", [])],
+            }
+            for p in rendered_projects
+        ],
+        "publications": [
+            {
+                "title": pub.title,
+                "venue": pub.venue,
+                "year": pub.year,
+                "status": pub.status,
+            }
+            for pub in profile.publications
+        ],
+        "education": [
+            {
+                "degree": str(e["degree"]),
+                "institution": str(e["institution"]),
+                "graduation_year": str(e["graduation_year"]),
+            }
+            for e in rendered_education
+        ],
+        "certifications": [
+            {
+                "issuer": c.issuer,
+                "name": c.name,
+                "date": c.date,
+            }
+            for c in profile.certifications
+        ],
+    }
+
+
+def _compile_typst(typ_path: Path, out_pdf: Path) -> None:
+    mode, cli_bin = find_typst_backend()
+    if mode == "python":
+        import typst
+
+        typst.compile(str(typ_path), output=str(out_pdf), root=str(typ_path.parent))
+        if not out_pdf.is_file():
+            raise RuntimeError("Typst compilation did not produce a PDF file.")
+        return
+
+    proc = subprocess.run(
+        [str(cli_bin), "compile", "--root", str(typ_path.parent), str(typ_path), str(out_pdf)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    if proc.returncode != 0 or not out_pdf.is_file():
+        tail = (proc.stdout + "\n" + proc.stderr)[-800:]
+        raise RuntimeError(f"typst compilation failed:\n{tail}")
+
+
 def _compile_latex(tex_path: Path, out_pdf: Path) -> None:
     compiler_name, compiler_bin = find_latex_compiler()
     with tempfile.TemporaryDirectory() as build_dir:
@@ -348,11 +481,13 @@ def _write_diff_report(
     evidence_map: EvidenceMap,
     fact_report: FactGuardReport,
     qa_report: PdfQaReport,
+    pdf_backend: str = "typst",
 ) -> None:
     lines = [
         f"# Tailoring Diff Report — {job.company} / {job.title}",
         "",
         f"- **Job Key:** `{job.job_key}`",
+        f"- **PDF Backend:** `{pdf_backend}`",
         f"- **Fact Guard:** {'PASS' if fact_report.passed else 'FAIL'}",
         (
             f"- **PDF QA:** {'PASS' if qa_report.passed else 'FAIL'} "
@@ -374,13 +509,16 @@ def _write_diff_report(
 @dataclass(frozen=True, slots=True)
 class BuildArtifacts:
     out_dir: Path
-    tex_path: Path
+    tex_path: Path | None
     pdf_path: Path
     docx_path: Path | None
     evidence_map_path: Path
     diff_report_path: Path
     fact_guard: FactGuardReport
     pdf_qa: PdfQaReport
+    pdf_backend: str = "typst"
+    json_path: Path | None = None
+    typ_path: Path | None = None
 
 
 def build_tailored_packet(
@@ -394,8 +532,10 @@ def build_tailored_packet(
     write_docx: bool = True,
     max_pages: int = 1,
     summary: str = "",
+    pdf_backend: str = "auto",
 ) -> BuildArtifacts:
-    """Build grounded LaTeX PDF (+ optional DOCX), validate facts & PDF readability."""
+    """Build grounded PDF via Typst (JSON, zero escaping) or optional LaTeX + DOCX."""
+    backend = resolve_pdf_backend(pdf_backend)
     out_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     rendered_roles, evidence_map = select_verified_bullets(job=job, bank=bank, match=match)
     rendered_education = [e.model_dump() for e in profile.education]
@@ -418,20 +558,43 @@ def build_tailored_packet(
     )
 
     tpl_dir = template_dir or templates_root()
-    env = _build_jinja_env(tpl_dir)
-    template = env.get_template("resume_ats.tex")
-    context = _escape_context(
-        profile,
-        rendered_roles,
-        rendered_education,
-        rendered_projects,
-        summary,
-    )
-    tex_path = out_dir / "resume_tailored.tex"
-    tex_path.write_text(template.render(**context), encoding="utf-8")
-
     pdf_path = out_dir / "resume_tailored.pdf"
-    _compile_latex(tex_path, pdf_path)
+    tex_path: Path | None = None
+    json_path: Path | None = None
+    typ_path: Path | None = None
+
+    if backend == "typst":
+        raw_context = _build_raw_context(
+            profile,
+            rendered_roles,
+            rendered_education,
+            rendered_projects,
+            summary,
+        )
+        json_path = out_dir / "tailored_resume.json"
+        json_path.write_text(
+            json.dumps(raw_context, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        src_typ = tpl_dir / "resume" / "default.typ"
+        if not src_typ.is_file():
+            src_typ = templates_root() / "resume" / "default.typ"
+        typ_path = out_dir / "resume_tailored.typ"
+        shutil.copy2(src_typ, typ_path)
+        _compile_typst(typ_path, pdf_path)
+    else:
+        env = _build_jinja_env(tpl_dir)
+        template = env.get_template("resume_ats.tex")
+        context = _escape_context(
+            profile,
+            rendered_roles,
+            rendered_education,
+            rendered_projects,
+            summary,
+        )
+        tex_path = out_dir / "resume_tailored.tex"
+        tex_path.write_text(template.render(**context), encoding="utf-8")
+        _compile_latex(tex_path, pdf_path)
 
     qa_report = inspect_pdf(
         pdf_path,
@@ -446,7 +609,14 @@ def build_tailored_packet(
         _write_docx(docx_path, profile, rendered_roles, rendered_education, rendered_projects)
 
     diff_report_path = out_dir / "diff_report.md"
-    _write_diff_report(diff_report_path, job, evidence_map, fact_report, qa_report)
+    _write_diff_report(
+        diff_report_path,
+        job,
+        evidence_map,
+        fact_report,
+        qa_report,
+        pdf_backend=backend,
+    )
 
     return BuildArtifacts(
         out_dir=out_dir,
@@ -457,4 +627,7 @@ def build_tailored_packet(
         diff_report_path=diff_report_path,
         fact_guard=fact_report,
         pdf_qa=qa_report,
+        pdf_backend=backend,
+        json_path=json_path,
+        typ_path=typ_path,
     )

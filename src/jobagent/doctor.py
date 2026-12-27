@@ -56,7 +56,20 @@ def _probe_binary(name: str) -> CheckResult:
     )
 
 
-def _probe_latex_compiler() -> CheckResult:
+def _probe_typst_backend() -> CheckResult:
+    if importlib.util.find_spec("typst") is not None:
+        return CheckResult(name="pdf:typst", status="PASS", detail="typst (Python wheel)")
+    cli = shutil.which("typst")
+    if cli:
+        return CheckResult(name="pdf:typst", status="PASS", detail=cli)
+    return CheckResult(
+        name="pdf:typst",
+        status="WARN",
+        detail="Typst not installed (optional if LaTeX is installed).",
+    )
+
+
+def _probe_latex_compiler(typst_ready: bool = False) -> CheckResult:
     for candidate in ("pdflatex", "xelatex", "tectonic"):
         resolved = shutil.which(candidate)
         if resolved:
@@ -64,10 +77,16 @@ def _probe_latex_compiler() -> CheckResult:
         texbin = Path("/Library/TeX/texbin") / candidate
         if texbin.is_file():
             return CheckResult(name="pdf:latex", status="PASS", detail=str(texbin))
+    if typst_ready:
+        return CheckResult(
+            name="pdf:latex",
+            status="PASS",
+            detail="Not installed (optional fallback — Typst backend active).",
+        )
     return CheckResult(
         name="pdf:latex",
         status="FAIL",
-        detail="No LaTeX compiler found (expected pdflatex, xelatex, or tectonic).",
+        detail="No PDF compiler found (install `typst` or pdflatex/xelatex/tectonic).",
     )
 
 
@@ -349,7 +368,9 @@ def run_diagnostics(settings: Settings) -> list[CheckResult]:
                 )
 
     # 5. Required external CLIs & reusable PDF/browser stacks
-    results.append(_probe_latex_compiler())
+    typst_check = _probe_typst_backend()
+    results.append(typst_check)
+    results.append(_probe_latex_compiler(typst_ready=typst_check.status == "PASS"))
     results.append(_probe_pdf_inspector())
     results.append(_probe_browser())
     for tool in ("sqlite3", "node"):

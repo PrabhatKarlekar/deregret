@@ -394,6 +394,7 @@ def prepare_job_packet(
     apps_dir: Path,
     write_docx: bool = True,
     max_pages: int = 1,
+    pdf_backend: str = "auto",
 ) -> tuple[int, BuildArtifacts]:
     """Build verified application packet without overwriting prior versions or status."""
     assert_no_placeholders(profile, bank)
@@ -428,6 +429,7 @@ def prepare_job_packet(
         match=match,
         write_docx=write_docx,
         max_pages=max_pages,
+        pdf_backend=pdf_backend,
     )
     (out_dir / "source_job.json").write_text(
         json.dumps(job.model_dump(mode="json"), indent=2),
@@ -448,7 +450,7 @@ def prepare_job_packet(
             """,
             (
                 job_id,
-                str(artifacts.tex_path),
+                str(artifacts.tex_path or artifacts.typ_path or ""),
                 str(artifacts.pdf_path),
                 str(artifacts.docx_path) if artifacts.docx_path else None,
                 str(artifacts.evidence_map_path),
