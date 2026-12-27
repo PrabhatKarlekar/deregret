@@ -80,14 +80,35 @@ BOARD_SPECS: dict[str, BoardSpec] = {
     ),
 }
 
-# Tiny local-only bookmarklet: copies active tab JSON to clipboard (zero network requests).
+# Zero-prompt local-only bookmarklet: auto-extracts JobPosting JSON-LD / DOM + external ATS link.
 CLIP_BOOKMARKLET = (
-    "javascript:(()=>{const d={url:location.href,title:(document.querySelector('h1')"
-    "?.innerText||document.title).trim(),company:prompt('Company name?')||'',"
-    "location:prompt('Location (e.g. Pune, India)?')||'unknown',"
-    "jd_text:(document.body.innerText||'').slice(0,25000)};"
+    "javascript:(()=>{const q=s=>document.querySelector(s)?.innerText?.trim()||'';"
+    "let ld=null;for(const s of document.querySelectorAll('script[type=\"application/ld+json\"]'))"
+    "{try{const j=JSON.parse(s.textContent);const a=Array.isArray(j)?j:[j];"
+    "const h=a.find(x=>x&&String(x['@type']).includes('JobPosting'));if(h){ld=h;break}}"
+    "catch(e){}}"
+    "const ldLoc=ld?.jobLocation?"
+    "(Array.isArray(ld.jobLocation)?ld.jobLocation[0]:ld.jobLocation):null;"
+    "const addr=ldLoc?.address;"
+    "const title=ld?.title||q('h1')||document.title;"
+    "const company=ld?.hiringOrganization?.name"
+    "||q('.job-details-jobs-unified-top-card__company-name')"
+    "||q('[class*=\"jd-header-comp-name\"],[class*=\"company-name\"]')"
+    "||q('[data-testid=\"inlineHeader-companyName\"]')||'Unknown';"
+    "const location=[addr?.addressLocality,addr?.addressRegion,addr?.addressCountry]"
+    ".filter(Boolean).join(', ')"
+    "||q('.job-details-jobs-unified-top-card__primary-description-container')"
+    "||q('[class*=\"jd-header-loc\"],[data-testid=\"inlineHeader-companyLocation\"]')||'unknown';"
+    "const ext=[...document.querySelectorAll('a[href]')].map(a=>a.href)"
+    ".find(h=>/boards\\.greenhouse\\.io|job-boards\\.greenhouse\\.io|jobs\\.lever\\.co|"
+    "jobs\\.ashbyhq\\.com|myworkdayjobs\\.com|jobs\\.smartrecruiters\\.com/i.test(h))||'';"
+    "const jd=(ld?.description?ld.description.replace(/<[^>]+>/g,' '):"
+    "(q('#job-details')||q('[class*=\"job-desc\"]')||q('#jobDescriptionText')"
+    "||document.body.innerText||'')).slice(0,25000);"
+    "const d={url:location.href,title,company,location:location.slice(0,120),"
+    "external_apply_url:ext,jd_text:jd};"
     "navigator.clipboard.writeText(JSON.stringify(d,null,2))"
-    ".then(()=>alert('Copied JD JSON for jobagent clip-import --clipboard'))})();"
+    ".then(()=>alert('Copied: '+company+' — '+title+(ext?' [DIRECT ATS]':'')))})();"
 )
 
 
