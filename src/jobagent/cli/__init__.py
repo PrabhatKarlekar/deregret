@@ -10,6 +10,7 @@ from jobagent.cli import (  # noqa: F401
     rank_cmds,
     setup_cmds,
     track_cmds,
+    ui_cmds,
 )
 from jobagent.cli.app import app, console
 from jobagent.cli.setup_cmds import init_workspace

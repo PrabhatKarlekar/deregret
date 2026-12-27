@@ -53,6 +53,8 @@ class ApplicationStatus(StrEnum):
     NEEDS_USER = "NEEDS_USER"
     SUBMITTED_PENDING = "SUBMITTED_PENDING"
     APPLIED = "APPLIED"
+    OA = "OA"
+    SCREEN = "SCREEN"
     INTERVIEW = "INTERVIEW"
     OFFER = "OFFER"
     REJECTED = "REJECTED"

@@ -13,6 +13,8 @@ ALLOWED_TRACK_STATUSES = frozenset(
         ApplicationStatus.NEEDS_USER,
         ApplicationStatus.SUBMITTED_PENDING,
         ApplicationStatus.APPLIED,
+        ApplicationStatus.OA,
+        ApplicationStatus.SCREEN,
         ApplicationStatus.INTERVIEW,
         ApplicationStatus.OFFER,
         ApplicationStatus.REJECTED,
@@ -54,6 +56,8 @@ def record_application_status(
 
     job_id = _resolve_job_id(conn, job_ref)
     outcome_map = {
+        ApplicationStatus.OA: "OA",
+        ApplicationStatus.SCREEN: "SCREEN",
         ApplicationStatus.INTERVIEW: "INTERVIEW",
         ApplicationStatus.OFFER: "OFFER",
         ApplicationStatus.REJECTED: "REJECTED",
@@ -133,10 +137,12 @@ class FunnelReport:
     by_status: dict[str, int]
     by_source: dict[str, int]
     top_companies_actionable: list[tuple[str, int]]
+    outcome_funnel: dict[str, int]
+    conversion_rates: dict[str, float]
 
 
 def build_funnel_report(conn: sqlite3.Connection) -> FunnelReport:
-    """Aggregate job counts by status, source, and top actionable companies."""
+    """Aggregate job counts by status, source, actionable companies, and outcome conversion."""
     total = int(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0])
     by_status = {
         str(r["status"]): int(r["cnt"])
@@ -157,8 +163,8 @@ def build_funnel_report(conn: sqlite3.Connection) -> FunnelReport:
             SELECT company, COUNT(*) AS cnt
             FROM jobs
             WHERE status IN (
-                'SHORTLISTED', 'PREPARED', 'REVIEW_QUEUE',
-                'SUBMITTED_PENDING', 'APPLIED', 'INTERVIEW', 'OFFER'
+                'SHORTLISTED', 'PREPARED', 'REVIEW_QUEUE', 'SUBMITTED_PENDING',
+                'APPLIED', 'OA', 'SCREEN', 'INTERVIEW', 'OFFER'
             )
             GROUP BY company
             ORDER BY cnt DESC, company ASC
@@ -166,9 +172,48 @@ def build_funnel_report(conn: sqlite3.Connection) -> FunnelReport:
             """
         ).fetchall()
     ]
+    oa_cnt = by_status.get("OA", 0)
+    screen_cnt = by_status.get("SCREEN", 0)
+    interview_cnt = by_status.get("INTERVIEW", 0)
+    offer_cnt = by_status.get("OFFER", 0)
+    rejected_cnt = by_status.get("REJECTED", 0)
+    withdrawn_cnt = by_status.get("WITHDRAWN", 0)
+    pending_cnt = by_status.get("SUBMITTED_PENDING", 0)
+    applied_total = (
+        by_status.get("APPLIED", 0)
+        + oa_cnt
+        + screen_cnt
+        + interview_cnt
+        + offer_cnt
+        + rejected_cnt
+        + withdrawn_cnt
+    )
+    denom = float(applied_total) if applied_total > 0 else 0.0
+    outcome_funnel = {
+        "APPLIED_TOTAL": applied_total,
+        "SUBMITTED_PENDING": pending_cnt,
+        "OA": oa_cnt,
+        "SCREEN": screen_cnt,
+        "INTERVIEW": interview_cnt,
+        "OFFER": offer_cnt,
+        "REJECTED": rejected_cnt,
+        "WITHDRAWN": withdrawn_cnt,
+    }
+    conversion_rates = {
+        "oa_rate": round((oa_cnt + screen_cnt + interview_cnt + offer_cnt) / denom * 100, 1)
+        if denom
+        else 0.0,
+        "screen_rate": round((screen_cnt + interview_cnt + offer_cnt) / denom * 100, 1)
+        if denom
+        else 0.0,
+        "interview_rate": round((interview_cnt + offer_cnt) / denom * 100, 1) if denom else 0.0,
+        "offer_rate": round(offer_cnt / denom * 100, 1) if denom else 0.0,
+    }
     return FunnelReport(
         total_jobs=total,
         by_status=by_status,
         by_source=by_source,
         top_companies_actionable=top_companies,
+        outcome_funnel=outcome_funnel,
+        conversion_rates=conversion_rates,
     )

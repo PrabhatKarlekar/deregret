@@ -68,6 +68,8 @@ class SweepStats:
 _PROTECTED_STATUSES = frozenset(
     {
         ApplicationStatus.APPLIED.value,
+        ApplicationStatus.OA.value,
+        ApplicationStatus.SCREEN.value,
         ApplicationStatus.SUBMITTED_PENDING.value,
         ApplicationStatus.INTERVIEW.value,
         ApplicationStatus.OFFER.value,
@@ -638,6 +640,8 @@ class VerifyJdsStats:
 
 _NON_VERIFY_STATUSES = (
     ApplicationStatus.APPLIED.value,
+    ApplicationStatus.OA.value,
+    ApplicationStatus.SCREEN.value,
     ApplicationStatus.SUBMITTED_PENDING.value,
     ApplicationStatus.INTERVIEW.value,
     ApplicationStatus.OFFER.value,

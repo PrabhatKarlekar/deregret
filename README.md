@@ -95,6 +95,14 @@ uv run --no-sync jobagent track <JOB_ID> --status APPLIED --evidence "<confirmat
 uv run --no-sync jobagent learn --scope screening_answer --rule "<verified reusable rule>"
 uv run --no-sync jobagent report
 
+# New in S3–S6c: live-JD re-gating, India boards assisted workflow, local UI & Wallet v1.0
+uv run --no-sync jobagent verify-jds --fetcher auto  # Hydrate short public JDs (optional non-stealth Obscura)
+uv run --no-sync jobagent vault set-credential linkedin  # OS Keychain only (getpass, never plaintext)
+uv run --no-sync jobagent session open naukri            # Visible isolated browser session (no scraping)
+uv run --no-sync jobagent clip-import --show-bookmarklet # 1-click tab JSON -> dedup -> direct-ATS route
+uv run --no-sync jobagent serve-ui --port 8765           # Offline 127.0.0.1 Review UI (CSRF + XSS-safe)
+uv run --no-sync jobagent wallet-export                  # Credential-free Candidate Wallet v1.0 (0600)
+
 # Encrypted backup of master/ + tracker.db (macOS DMG)
 make backup
 ```

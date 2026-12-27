@@ -36,7 +36,7 @@ _DIRECT_ATS_TYPES = frozenset(
         AtsType.WORKDAY,
     }
 )
-_APPLIED_STATUSES = ("APPLIED", "SUBMITTED_PENDING", "INTERVIEW", "OFFER")
+_APPLIED_STATUSES = ("APPLIED", "OA", "SCREEN", "SUBMITTED_PENDING", "INTERVIEW", "OFFER")
 
 
 @dataclass(frozen=True, slots=True)

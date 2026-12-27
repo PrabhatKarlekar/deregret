@@ -18,7 +18,7 @@
 | **S5** | [04_INDIA_BOARDS_ASSISTED_WORKFLOW.md](specs/04_INDIA_BOARDS_ASSISTED_WORKFLOW.md) | M4 India Boards | **`[x]` Complete** | Keychain `vault set-credential\|status` (`jobagent_board_{linkedin,naukri,indeed}`), explicit visible `session open\|login` (origin-allowlisted), `clip-import` (direct-ATS routing + already-applied dedup + zero-network bookmarklet) |
 | **S6a** | [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M3) | M3 Learning | **`[x]` Complete** | `src/jobagent/learning/` (`qa_retriever`, `correction_store`, `recipe_cache`) wired into `FieldRouter` Tier 5, `llm_scorer`, `resume_builder`, and `pipeline` |
 | **S6b** | [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M4) | M4 Packs/4B | **`[x]` Complete** | 4 declarative YAML selector packs (`greenhouse`, `lever`, `ashby`, `workday`, bundled in wheel) + strict `SelectorPack` loader + bounded Phase-B `qwen3.5:4b` drafter (refuses `>=7B`/`:cloud` and Tiers 1–4, max 2 retries, `requires_approval=True`) |
-| **S6c** | [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M5) | M5 UI/Funnel | `[ ]` Next | Minimal `127.0.0.1` FastAPI+HTMX review UI (PDF + screenshot + 1-click answer edit) + outcome funnel (`APPLIED → OA → INTERVIEW → REJECTED`) + Candidate Wallet `v1.0` |
+| **S6c** | [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M5) | M5 UI/Funnel | **`[x]` Complete** | Loopback `127.0.0.1` Review UI (`serve-ui`, CSRF + XSS-escaped + path-contained), `OA`/`SCREEN` Outcome Funnel conversion rates, Candidate Wallet `v1.0` (`wallet-export`, `evidence_refs`, `0600`) |
 
 ---
 
@@ -38,6 +38,6 @@
 
 ## Current Baseline Snapshot (Verified 2026-12-27)
 
-- **Codebase:** **S0–S6b complete** (`85/85 pytest` passing, Ruff clean, Typst `0.15.2` PDF ~71 ms, optional non-stealth `Obscura v0.2.9` verified at `170.3 MiB` RSS, 20 ATS failure fixtures, ban-safe India boards Keychain + clipper, `learning/` wired end-to-end, 4 declarative selector packs + bounded Phase-B `4b` drafter).
-- **Next Slice:** **S6c** (`127.0.0.1` review UI, outcome funnel, and Candidate Wallet `v1.0` schema).
+- **Codebase:** **ALL Slices S0–S6c COMPLETE** (`88/88 pytest` passing, Ruff clean, Typst `0.15.2` PDF ~71 ms, optional non-stealth `Obscura v0.2.9` verified at `170.3 MiB` RSS, 20 ATS failure fixtures, ban-safe India boards Keychain + clipper, `learning/` wired end-to-end, 4 declarative selector packs + bounded Phase-B `4b` drafter, `127.0.0.1` Review UI, Outcome Funnel, Candidate Wallet `v1.0`).
+- **Next Operational Step:** Refill India pipeline via `jobagent scan --extra-platforms`, `jobagent verify-jds --fetcher obscura`, and `jobagent clip-import` on Naukri/LinkedIn/Indeed, then score via `./scripts/run_phase_a.sh`.
 - **Live Funnel Milestone:** `63` verified `APPLIED` applications across Greenhouse, Ashby, Lever, Amazon A to Z, and 7 Workday tenants; `0` `DISCOVERED` remaining in the pure-India backlog.

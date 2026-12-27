@@ -66,7 +66,10 @@ def track(
     status: str = typer.Option(
         ...,
         "--status",
-        help="NEEDS_USER|SUBMITTED_PENDING|APPLIED|INTERVIEW|OFFER|REJECTED|WITHDRAWN|STALE",
+        help=(
+            "NEEDS_USER|SUBMITTED_PENDING|APPLIED|OA|SCREEN|"
+            "INTERVIEW|OFFER|REJECTED|WITHDRAWN|STALE"
+        ),
     ),
     evidence: str = typer.Option(
         "", "--evidence", help="Confirmation text/ID (required for APPLIED)."
@@ -128,6 +131,20 @@ def report() -> None:
     for k, v in rep.by_source.items():
         t_src.add_row(k, str(v))
     console.print(t_src)
+
+    t_funnel = Table(title="Outcome Funnel")
+    t_funnel.add_column("Stage", style="cyan")
+    t_funnel.add_column("Count", justify="right")
+    t_funnel.add_column("Rate vs Applied", justify="right")
+    rates = {
+        "OA": f"{rep.conversion_rates['oa_rate']}% (OA+)",
+        "SCREEN": f"{rep.conversion_rates['screen_rate']}% (Screen+)",
+        "INTERVIEW": f"{rep.conversion_rates['interview_rate']}% (Interview+)",
+        "OFFER": f"{rep.conversion_rates['offer_rate']}%",
+    }
+    for stage, count in rep.outcome_funnel.items():
+        t_funnel.add_row(stage, str(count), rates.get(stage, "-"))
+    console.print(t_funnel)
 
     if rep.top_companies_actionable:
         t_co = Table(title="Top Actionable Companies")
