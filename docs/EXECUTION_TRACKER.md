@@ -1,0 +1,41 @@
+# Deregret — Master Execution Tracker (Anti-Drift Checklist)
+
+**Linked Strategy:** [PRODUCT_ARCHITECTURE_AND_ROADMAP.md](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) (ADR v3)  
+**Last Updated:** 2026-12-27  
+**Golden Rule:** Work **one slice at a time**. Do not start Slice `N+1` until every **Exit Criterion** in Slice `N` passes and `ruff check src tests && pytest` is green.
+
+---
+
+## Active Slice Board
+
+| Slice | Spec | Milestone | Status | Primary Deliverable |
+| --- | --- | --- | --- | --- |
+| **S0** | [ADR v3](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) + `docs/specs/*` | Planning | **`[x]` Complete** | Tracker + 4 specs committed as single source of truth |
+| **S1** | [01_M0_M1_FOUNDATION_CLOSEOUT.md](specs/01_M0_M1_FOUNDATION_CLOSEOUT.md) | M0/M1 Closeout | `[ ]` Next | Wheel `templates/`, unified bullet constant, `REPLACE_ME` guard, token matching, `cli.py` split, runbook moved, `scripts/run_phase_a.sh` committed |
+| **S2** | [01_M0_M1_FOUNDATION_CLOSEOUT.md](specs/01_M0_M1_FOUNDATION_CLOSEOUT.md) §5 | M1 Typst | `[ ]` Pending | Typst JSON→PDF backend (`₹` + zero escaping; LaTeX optional) |
+| **S3** | [03_OBSCURA_PHASE_A_INTEGRATION.md](specs/03_OBSCURA_PHASE_A_INTEGRATION.md) | M1/M3 Obscura | `[ ]` Pending | Optional non-stealth `Obscura` check in `doctor.py` + `JSFetcher` + `obscura_fetcher.py` + `jobagent verify-jds` (live-JD YoE re-gating) |
+| **S4** | [02_BASE_ADAPTER_AND_20_FAILURE_MODES.md](specs/02_BASE_ADAPTER_AND_20_FAILURE_MODES.md) | M2 Contract | `[ ]` Pending | `BaseAdapter`, `FieldFillResult`, precedence-ordered `FieldRouter`, NFKD accent-folding, zero-loop guard + offline HTML fixtures covering **all 20 failure modes** |
+| **S5** | [04_INDIA_BOARDS_ASSISTED_WORKFLOW.md](specs/04_INDIA_BOARDS_ASSISTED_WORKFLOW.md) | M4 India Boards | `[ ]` Pending | Keychain vault slots (`linkedin`/`naukri`/`indeed`), origin-allowlisted assisted session guide, 1-click tab clipper → `jobagent import` → external-ATS redirect / human-gated apply |
+| **S6** | [ADR v3](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M3–M5) | M3–M5 | `[ ]` Pending | `src/jobagent/learning/` (`qa_retriever`, `correction_store`, `recipe_cache`), declarative YAML/JSON selector packs, Phase-B `qwen3.5:4b` fallback, outcome funnel (`APPLIED → OA → INTERVIEW → REJECTED`), `127.0.0.1` review UI |
+
+---
+
+## Anti-Drift Rules (Check Before Every PR / Commit)
+
+1. **Zero PII / Zero Secrets in Git:** Run a pattern scan before every commit; all credentials stay exclusively in OS `keyring`, all candidate data in `$JOBAGENT_HOME` (`chmod 700`).
+2. **No Scope Mixing:** Keep personal ₹0 runtime reliability strictly ahead of SaaS/signing/DID/VC features.
+3. **Strict Phase A / Phase B Separation (16 GB RAM):** Never run `qwen3.5:9b` while Chromium is open. Only optional non-stealth `Obscura` (low hundreds of MBs) runs inside Phase A.
+4. **Hard Compliance Boundaries (Never Violate):**
+   - Never use `Obscura --features stealth`, TLS mimicry, or fingerprint spoofing.
+   - Never scrape, run headless bots, or bulk-apply on LinkedIn, Naukri, or Indeed.
+   - Never bypass/solve CAPTCHAs, Turnstile, hCaptcha, OTPs, or email verifications.
+   - Never guess legal, compliance, government-official, anti-bribery, or personal EEO/BGV declarations.
+5. **Verification Gate:** Every code slice ends with `uv run --no-sync ruff check src tests` + `uv run --no-sync pytest` passing and this table updated in the same commit.
+
+---
+
+## Current Baseline Snapshot (Verified 2026-12-27)
+
+- **Codebase:** `origin/main` at `72bc1bc`, `40/40 pytest` passing, Ruff clean.
+- **Untracked local files to commit in S1:** `scripts/run_phase_a.sh`, `docs/PRODUCT_ARCHITECTURE_AND_ROADMAP.md` (modified ADR v3), `docs/EXECUTION_TRACKER.md`, `docs/specs/*`.
+- **Live Funnel Milestone:** `63` verified `APPLIED` applications across Greenhouse, Ashby, Lever, Amazon A to Z, and 7 Workday tenants; `0` `DISCOVERED` remaining in the pure-India backlog.
