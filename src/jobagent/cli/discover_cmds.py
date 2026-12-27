@@ -7,15 +7,16 @@ from typing import Annotated
 
 import typer
 
-from jobagent.cli.app import app, console, load_yaml_file
+from jobagent.cli.app import app, console, load_vault, load_yaml_file
 from jobagent.config import load_settings
 from jobagent.db import connect_db, initialize_db
 from jobagent.discover.ats_feeds import fetch_watchlist
 from jobagent.discover.extra_platforms import fetch_extra_platforms
 from jobagent.discover.hiringcafe_mcp import search_hiringcafe
 from jobagent.discover.manual_import import build_manual_job
+from jobagent.discover.obscura_fetcher import build_fetcher
 from jobagent.lock import PhaseLockError, acquire_phase_lock
-from jobagent.pipeline import upsert_jobs
+from jobagent.pipeline import upsert_jobs, verify_short_jds
 
 
 @app.command("import")
@@ -130,3 +131,52 @@ def scan(
     )
     for err in errors:
         console.print(f"[yellow]  WARN:[/] {err}")
+
+
+@app.command("verify-jds")
+def verify_jds(
+    fetcher: str = typer.Option(
+        "auto",
+        "--fetcher",
+        help="Public JD fetcher: auto (prefers non-stealth obscura) | obscura | httpx.",
+    ),
+    min_jd_chars: int = typer.Option(
+        400, "--min-jd-chars", min=50, max=5000, help="Only hydrate JDs shorter than this length."
+    ),
+    limit: int = typer.Option(25, "--limit", min=1, max=200),
+    delay: float = typer.Option(2.0, "--delay", min=0.0, max=30.0, help="Per-host polite delay."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Report changes without updating SQLite."
+    ),
+) -> None:
+    """Hydrate short public JDs (Phase A read-only) and re-run hard gates (e.g., live YoE)."""
+    settings = load_settings()
+    _profile, _bank, prefs = load_vault(settings.paths.master)
+    try:
+        active_fetcher = build_fetcher(fetcher)
+        with acquire_phase_lock(settings.paths.phase_lock, "phase_a_verify_jds"):
+            initialize_db(settings.paths.db_path)
+            conn = connect_db(settings.paths.db_path)
+            try:
+                stats = verify_short_jds(
+                    conn,
+                    prefs=prefs,
+                    fetcher=active_fetcher,
+                    min_jd_chars=min_jd_chars,
+                    limit=limit,
+                    delay_seconds=delay,
+                    dry_run=dry_run,
+                )
+            finally:
+                conn.close()
+    except (PhaseLockError, ValueError, RuntimeError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    tag = "DRY-RUN" if dry_run else "Verified"
+    console.print(
+        f"[green]{tag} short JDs ({fetcher}):[/] scanned={stats.scanned}, "
+        f"hydrated={stats.hydrated}, filtered_out={stats.filtered_out}, "
+        f"unknown={stats.marked_unknown}, maintenance={stats.maintenance_skipped}, "
+        f"errors={stats.errors}"
+    )

@@ -13,8 +13,8 @@
 | **S0** | [ADR v3](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) + `docs/specs/*` | Planning | **`[x]` Complete** | Tracker + 4 specs committed as single source of truth |
 | **S1** | [01_M0_M1_FOUNDATION_CLOSEOUT.md](specs/01_M0_M1_FOUNDATION_CLOSEOUT.md) | M0/M1 Closeout | **`[x]` Complete** | Wheel `templates/` + `resume_ats.tex`, `MAX_BULLET_CHARS=200`, `REPLACE_ME` guard, `tokenize_skill_match`, `cli/` split (< 180 lines/file), runbook moved to `docs/` |
 | **S2** | [01_M0_M1_FOUNDATION_CLOSEOUT.md](specs/01_M0_M1_FOUNDATION_CLOSEOUT.md) §5 | M1 Typst | **`[x]` Complete** | Typst JSON→PDF backend (`typst==0.15.2`, `default.typ`, `₹` + special chars verbatim, ~71 ms 1-page build, LaTeX optional) |
-| **S3** | [03_OBSCURA_PHASE_A_INTEGRATION.md](specs/03_OBSCURA_PHASE_A_INTEGRATION.md) | M1/M3 Obscura | `[ ]` Next | Optional non-stealth `Obscura` check in `doctor.py` + `JSFetcher` + `obscura_fetcher.py` + `jobagent verify-jds` (live-JD YoE re-gating) |
-| **S4** | [02_BASE_ADAPTER_AND_20_FAILURE_MODES.md](specs/02_BASE_ADAPTER_AND_20_FAILURE_MODES.md) | M2 Contract | `[ ]` Pending | `BaseAdapter`, `FieldFillResult`, precedence-ordered `FieldRouter`, NFKD accent-folding, zero-loop guard + offline HTML fixtures covering **all 20 failure modes** |
+| **S3** | [03_OBSCURA_PHASE_A_INTEGRATION.md](specs/03_OBSCURA_PHASE_A_INTEGRATION.md) | M1/M3 Obscura | **`[x]` Complete** | Optional non-stealth `Obscura v0.2.9` (`170.3 MiB` RSS, `--obey-robots`, `--wait 6`, loading-shell guard) + SSRF-hardened `obscura_fetcher.py` + `doctor.py` check + `jobagent verify-jds` |
+| **S4** | [02_BASE_ADAPTER_AND_20_FAILURE_MODES.md](specs/02_BASE_ADAPTER_AND_20_FAILURE_MODES.md) | M2 Contract | `[ ]` Next | `BaseAdapter`, `FieldFillResult`, precedence-ordered `FieldRouter`, NFKD accent-folding, zero-loop guard + offline HTML fixtures covering **all 20 failure modes** |
 | **S5** | [04_INDIA_BOARDS_ASSISTED_WORKFLOW.md](specs/04_INDIA_BOARDS_ASSISTED_WORKFLOW.md) | M4 India Boards | `[ ]` Pending | Keychain vault slots (`linkedin`/`naukri`/`indeed`), origin-allowlisted assisted session guide, 1-click tab clipper → `jobagent import` → external-ATS redirect / human-gated apply |
 | **S6** | [ADR v3](PRODUCT_ARCHITECTURE_AND_ROADMAP.md) §8 (M3–M5) | M3–M5 | `[ ]` Pending | `src/jobagent/learning/` (`qa_retriever`, `correction_store`, `recipe_cache`), declarative YAML/JSON selector packs, Phase-B `qwen3.5:4b` fallback, outcome funnel (`APPLIED → OA → INTERVIEW → REJECTED`), `127.0.0.1` review UI |
 
@@ -36,6 +36,6 @@
 
 ## Current Baseline Snapshot (Verified 2026-12-27)
 
-- **Codebase:** **S0 + S1 + S2 complete** (`46/46 pytest` passing, Ruff clean, Typst `0.15.2` 1-page PDF verified in ~71 ms with `₹` + special chars, LaTeX optional).
-- **Next Slice:** **S3** (optional non-stealth `Obscura` Phase-A live-JD hydration in `Spec 03`).
+- **Codebase:** **S0 + S1 + S2 + S3 complete** (`62/62 pytest` passing, Ruff clean, Typst `0.15.2` PDF ~71 ms, optional non-stealth `Obscura v0.2.9` verified at `170.3 MiB` RSS).
+- **Next Slice:** **S4** (`BaseAdapter`, precedence-ordered `FieldRouter`, and 20 offline HTML fixtures in `Spec 02`).
 - **Live Funnel Milestone:** `63` verified `APPLIED` applications across Greenhouse, Ashby, Lever, Amazon A to Z, and 7 Workday tenants; `0` `DISCOVERED` remaining in the pure-India backlog.

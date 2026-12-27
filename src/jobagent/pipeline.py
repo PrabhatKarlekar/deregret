@@ -9,7 +9,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
+from jobagent.discover.obscura_fetcher import (
+    FetchStatus,
+    HttpxFallbackFetcher,
+    ObscuraCliFetcher,
+)
 from jobagent.match.embed_filter import EmbedFn, score_embedding_similarity
 from jobagent.match.hard_gates import Preferences, evaluate_hard_gates
 from jobagent.match.llm_scorer import (
@@ -600,4 +606,108 @@ def sweep_hard_gates(
         marked_unknown=unknown,
         kept=kept,
         reasons=reasons,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class VerifyJdsStats:
+    scanned: int = 0
+    hydrated: int = 0
+    filtered_out: int = 0
+    marked_unknown: int = 0
+    maintenance_skipped: int = 0
+    errors: int = 0
+
+
+_NON_VERIFY_STATUSES = (
+    ApplicationStatus.APPLIED.value,
+    ApplicationStatus.SUBMITTED_PENDING.value,
+    ApplicationStatus.INTERVIEW.value,
+    ApplicationStatus.OFFER.value,
+    ApplicationStatus.FILTERED_OUT.value,
+    ApplicationStatus.REJECTED.value,
+    ApplicationStatus.WITHDRAWN.value,
+    ApplicationStatus.STALE.value,
+)
+
+
+def verify_short_jds(
+    conn: sqlite3.Connection,
+    *,
+    prefs: Preferences,
+    fetcher: ObscuraCliFetcher | HttpxFallbackFetcher,
+    min_jd_chars: int = 400,
+    limit: int = 25,
+    delay_seconds: float = 2.0,
+    dry_run: bool = False,
+) -> VerifyJdsStats:
+    """Hydrate short public JDs and re-run hard gates (never touches APPLIED/terminal rows)."""
+    placeholders = ", ".join("?" for _ in _NON_VERIFY_STATUSES)
+    rows = conn.execute(
+        f"""
+        SELECT * FROM jobs
+        WHERE length(jd_text) < ?
+          AND status NOT IN ({placeholders})
+        ORDER BY id ASC
+        LIMIT ?
+        """,  # noqa: S608 — fixed internal status placeholders
+        (min_jd_chars, *_NON_VERIFY_STATUSES, limit),
+    ).fetchall()
+
+    scanned = hydrated = filtered = unknown = maint = errors = 0
+    last_host_time: dict[str, float] = {}
+    for row in rows:
+        scanned += 1
+        row_id = int(row["id"])
+        job = _row_to_job(row)
+        url = str(job.canonical_apply_url)
+        host = (urlparse(url).hostname or "").lower()
+        if delay_seconds > 0 and host in last_host_time:
+            remaining = delay_seconds - (time.monotonic() - last_host_time[host])
+            if remaining > 0:
+                time.sleep(remaining)
+        res = fetcher.fetch_result(url)
+        last_host_time[host] = time.monotonic()
+
+        if res.status == FetchStatus.PORTAL_MAINTENANCE:
+            maint += 1
+            continue
+        if res.status != FetchStatus.OK or len(res.text) < 250:
+            errors += 1
+            continue
+        if len(res.text) <= len(job.jd_text):
+            continue
+
+        hydrated += 1
+        updated_job = job.model_copy(update={"jd_text": res.text})
+        gate = evaluate_hard_gates(updated_job, prefs)
+        gate_json = json.dumps(gate.model_dump())
+
+        new_status = str(row["status"])
+        if not gate.passed and not gate.unknown_eligibility:
+            filtered += 1
+            new_status = ApplicationStatus.FILTERED_OUT.value
+        elif gate.unknown_eligibility:
+            unknown += 1
+            new_status = ApplicationStatus.ELIGIBILITY_UNKNOWN.value
+
+        if not dry_run:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE jobs
+                    SET jd_text = ?, gate_passed = ?, gate_results_json = ?,
+                        status = ?, last_verified_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (res.text, int(gate.passed), gate_json, new_status, row_id),
+                )
+
+    return VerifyJdsStats(
+        scanned=scanned,
+        hydrated=hydrated,
+        filtered_out=filtered,
+        marked_unknown=unknown,
+        maintenance_skipped=maint,
+        errors=errors,
     )

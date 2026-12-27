@@ -16,6 +16,7 @@ import yaml
 
 from jobagent.config import Settings, has_group_or_other_access
 from jobagent.db import initialize_db
+from jobagent.discover.obscura_fetcher import find_obscura_binary
 from jobagent.models import ExperienceBank, MasterProfile, find_placeholder_fields
 
 Status = Literal["PASS", "WARN", "FAIL"]
@@ -102,6 +103,33 @@ def _probe_pdf_inspector() -> CheckResult:
         status="FAIL",
         detail="Install `pypdf` via uv (or optional poppler for pdfinfo/pdftotext).",
     )
+
+
+def _probe_obscura() -> CheckResult:
+    binary = find_obscura_binary()
+    if binary is None:
+        return CheckResult(
+            name="discover:obscura",
+            status="WARN",
+            detail=(
+                "Optional non-stealth Obscura not installed "
+                "(live-JD hydration falls back to httpx)."
+            ),
+        )
+    try:
+        out = subprocess.check_output(
+            [str(binary), "--version"],
+            text=True,
+            stderr=subprocess.STDOUT,
+            timeout=3,
+        ).strip()
+        return CheckResult(name="discover:obscura", status="PASS", detail=f"{out} ({binary})")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return CheckResult(
+            name="discover:obscura",
+            status="WARN",
+            detail=f"Obscura found at {binary} but --version failed ({type(exc).__name__}).",
+        )
 
 
 def _probe_browser() -> CheckResult:
@@ -372,6 +400,7 @@ def run_diagnostics(settings: Settings) -> list[CheckResult]:
     results.append(typst_check)
     results.append(_probe_latex_compiler(typst_ready=typst_check.status == "PASS"))
     results.append(_probe_pdf_inspector())
+    results.append(_probe_obscura())
     results.append(_probe_browser())
     for tool in ("sqlite3", "node"):
         results.append(_probe_binary(tool))

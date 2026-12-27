@@ -64,7 +64,11 @@
 
 ---
 
-## 5. Exit Criteria (Slice S3)
+## 5. Exit Criteria & Verified Benchmark (Slice S3 — Complete)
 - `ruff check src tests` + `pytest` pass offline with mocked subprocess (zero network in CI).
-- Optional smoke test on 3 real public postings confirms `obscura` uses < 500 MB RAM and stays cool alongside `qwen3.5:9b`.
+- **Verified live 3-posting smoke test (`obscura v0.2.9`, non-stealth, `--obey-robots`, Apple Silicon):**
+  - Peak child RSS: **`170.3 MiB`** (well below `500 MB`).
+  - **Ashby (`Supabase`):** `OK`, **`5,477 chars`** in `3.8s`.
+  - **Workday (`Cisco`):** initial default settle returned a `136`-char `"Loading..."` shell; adding **`--wait 6`** + **`is_loading_shell()` guard** fully hydrated the posting (`Software Engineer page is loaded... job requisition id 2034672...`).
+  - **Greenhouse (`Zscaler`):** `obscura` timed out at `25s`, while `HttpxFallbackFetcher` returned **`10,625 chars`** in `< 1s` (prefer public JSON API / `httpx` for server-rendered Greenhouse boards).
 - `EXECUTION_TRACKER.md` updated to mark S3 complete.
