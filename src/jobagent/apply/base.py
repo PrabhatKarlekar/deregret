@@ -529,16 +529,29 @@ class BaseAdapter:
         if await inp.count() == 0:
             return FieldFillResult(field_id, pdf_path.name, "", False, note="file_input_not_found")
         await inp.set_input_files(str(pdf_path))
-        await inp.dispatch_event("input")
-        await inp.dispatch_event("change")
-        observed = await inp.evaluate(
-            "el => (el.files && el.files[0]) ? el.files[0].name : ''"
-        )
+        # Modern React ATS widgets (e.g., Greenhouse) may unmount input[type='file'] immediately
+        # after set_input_files() triggers upload; dispatch events & read back safely.
+        observed = ""
+        with suppress(Exception):
+            if await inp.count() > 0:
+                await inp.dispatch_event("input", timeout=2000)
+                await inp.dispatch_event("change", timeout=2000)
+                observed = str(
+                    await inp.evaluate(
+                        "el => (el.files && el.files[0]) ? el.files[0].name : ''",
+                        timeout=2000,
+                    )
+                )
+        if not observed:
+            with suppress(Exception):
+                body_now = await page.inner_text("body")
+                if pdf_path.name in body_now:
+                    observed = pdf_path.name
         return FieldFillResult(
             field_id=field_id,
             expected=pdf_path.name,
-            observed=str(observed),
-            verified=str(observed) == pdf_path.name,
+            observed=observed,
+            verified=observed == pdf_path.name,
         )
 
     async def advance_step_guarded(

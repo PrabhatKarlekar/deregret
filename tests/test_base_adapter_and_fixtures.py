@@ -321,7 +321,7 @@ def test_all_19_html_fixtures_in_local_chromium(ats_server_url: str, tmp_path: P
                 )
                 assert autofill_count == 0
 
-                # 11. Hidden file input dispatches change event
+                # 11. Hidden file input dispatches change event (and handles unmount gracefully)
                 await page.goto(f"{ats_server_url}/hidden_file_input.html")
                 up11 = await adapter.upload_resume_verified(
                     page, "#hidden-resume", good_pdf, qa_passed=True
