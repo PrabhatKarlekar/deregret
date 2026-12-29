@@ -365,3 +365,59 @@ def test_punctuation_safe_tokenize_skill_match() -> None:
     assert not tokenize_skill_match("Go", "We are going to scale quickly.")
     assert tokenize_skill_match("Go", "Services written in Go.")
     assert tokenize_skill_match("PostgreSQL", "Databases: (PostgreSQL) and Redis.")
+
+
+def test_management_yoe_ignored_and_engineering_only_gate() -> None:
+    _, _, prefs, raw_jobs = _load_fixtures()
+    base = normalize_job(raw_jobs[0])
+    eng_prefs = prefs.model_copy(
+        update={
+            "hard_gates": prefs.hard_gates.model_copy(
+                update={"max_required_years_exp": 5, "engineering_only": True}
+            )
+        }
+    )
+
+    # JOB-9783 regression: 3+ yrs team management must not mask 7+ yrs engineering experience.
+    sdm_jd = (
+        "- 3+ years of engineering team management experience "
+        "- 7+ years of engineering experience "
+        "- 8+ years of leading the definition and development of multi tier web services"
+    )
+    sdm = evaluate_hard_gates(
+        base.model_copy(update={"title": "Software Development Manager", "jd_text": sdm_jd}),
+        eng_prefs,
+    )
+    assert not sdm.passed and "yoe_above_cap:7>5" in sdm.failed_gates
+
+    # Genuine technical roles pass engineering_only.
+    for good_title in (
+        "Performance Engineer, Kernels",
+        "Forward Deployed Engineer",
+        "Senior Software Engineer - C/C++, Linux/ Unix, Cloud",
+        "Agent Product Builder",
+        "Applied AI Scientist",
+        "Senior SDET",
+    ):
+        assert evaluate_hard_gates(
+            base.model_copy(update={"title": good_title}), eng_prefs
+        ).passed, f"Expected pass for {good_title}"
+
+    # Non-engineering Paytm/HackerRank/Sarvam noise fails engineering_only.
+    for bad_title in (
+        "Talent Acquisition Specialist - Business Hiring (Non-Tech)",
+        "Area Collections Manager - Manager - Lending Collections",
+        "Product Management - UPI Product | Experience : 3-5 yrs",
+        "Motion Designer",
+        "Accounts Receivable Executive",
+        "Product Trainer",
+        "Team Leader-LRM- Chennai",
+        "Data Analyst- Finance",
+        "Field Sales - Team Lead - Hyderabad (LRM)",
+        "Creative Content Lead",
+        "Senior AI Data Operations Manager",
+    ):
+        res = evaluate_hard_gates(base.model_copy(update={"title": bad_title}), eng_prefs)
+        assert not res.passed and "non_engineering_title" in res.failed_gates, (
+            f"Expected non_engineering_title for {bad_title}"
+        )

@@ -21,6 +21,7 @@ class HardGatesConfig(StrictModel):
     max_required_years_exp: int | None = Field(default=None, ge=0, le=30)
     exclude_intern_roles: bool = False
     exclude_remote_roles: bool = False
+    engineering_only: bool = False
     allow_unknown_visa_fallback: bool = True
 
 
@@ -39,6 +40,32 @@ _REMOTE_WORD_RE = re.compile(r"\bremote\b", re.IGNORECASE)
 _HYBRID_OR_ONSITE_RE = re.compile(r"\b(hybrid|onsite|on-site)\b", re.IGNORECASE)
 _GLOBAL_REMOTE_SCOPE_RE = re.compile(r"\b(global|worldwide|anywhere)\b", re.IGNORECASE)
 _INTERN_TITLE_RE = re.compile(r"\b(intern|internship|co-op)\b", re.IGNORECASE)
+_ENG_TITLE_RE = re.compile(
+    r"\b(engineer|engineering|developer|sde|swe|sre|sdet|architect|scientist|researcher"
+    r"|devops|mlops|devsecops|secops|devrel|cybersecurity|cryptograph\w*|firmware|kernel\w*"
+    r"|backend|back[- ]end|frontend|front[- ]end|full[- ]?stack|blockchain|distributed"
+    r"|embedded|compiler|sysadmin|programmer|forward\s+deployed|agent\s+(?:product\s+)?builder"
+    r"|test\s+lead|qa\s+lead|quality\s+analyst|quality\s+assurance)\b",
+    re.IGNORECASE,
+)
+_NON_ENG_TITLE_RE = re.compile(
+    r"\b(talent\s+acquisition|recruiter|hrbp|human\s+resources|collections?\s+manager"
+    r"|credit\s+risk|risk\s+management|financial\s+analyst|accounts\s+receivable"
+    r"|accounts\s+payable|internal\s+audit|procurement|field\s+sales|insurance\s+sales"
+    r"|sales\s+lead|account\s+executive|business\s+development|gtm\s+lead"
+    r"|campaign\s+management|growth\s+management|field\s+facilitator"
+    r"|product\s+management|product\s+manager|product\s+trainer"
+    r"|creative\s+content|motion\s+designer|graphic\s+designer|copywriter"
+    r"|team\s+leader[- ]lrm|cst\s*[-\u2013]|data\s+analyst[- ]*\s*finance"
+    r"|data\s+operations\s+manager|customer\s+experience\s+engineering)\b",
+    re.IGNORECASE,
+)
+_MGMT_YOE_TAIL_RE = re.compile(
+    r"^\s*(?:of\s+)?(?:(?:engineering|software|technical)\s+)?"
+    r"(?:team\s+management|people\s+management|managing\s+(?:a\s+|an\s+|engineering\s+)?"
+    r"(?:team|teams|engineers?|developers?|people)|direct\s+reports|mentoring)\b",
+    re.IGNORECASE,
+)
 # Matches explicit minimum years in titles (e.g. "7+ Years", "8-12 yrs") or JD requirement phrases.
 _YOE_RANGE_RE = re.compile(
     r"\b(\d{1,2})\s*(?:-|\u2013|to)\s*\d{1,2}\s*\+?\s*(?:years?|yrs?)\b",
@@ -61,14 +88,33 @@ def extract_min_years_required(title: str, jd_text: str) -> int | None:
     if m_plus:
         return int(m_plus.group(1) or m_plus.group(2))
     # Fallback: explicit "minimum/at least X years" or "X+ years" in JD requirements.
-    jd_candidates: list[int] = []
-    for m in _YOE_RANGE_RE.finditer(jd_text):
-        jd_candidates.append(int(m.group(1)))
-    for m in _YOE_PLUS_RE.finditer(jd_text):
-        val = int(m.group(1) or m.group(2))
-        if val <= 20:
-            jd_candidates.append(val)
-    return min(jd_candidates) if jd_candidates else None
+    # Exclude narrow team-management sub-bullets (e.g. "3+ years team management" alongside
+    # "7+ years engineering experience") whenever non-management YoE statements are present.
+    general_candidates: list[int] = []
+    mgmt_candidates: list[int] = []
+    for regex in (_YOE_RANGE_RE, _YOE_PLUS_RE):
+        for m in regex.finditer(jd_text):
+            val = int(m.group(1) or (m.group(2) if m.lastindex and m.lastindex >= 2 else 0))
+            if val <= 0 or val > 20:
+                continue
+            tail = jd_text[m.end() : m.end() + 70]
+            if _MGMT_YOE_TAIL_RE.search(tail):
+                mgmt_candidates.append(val)
+            else:
+                general_candidates.append(val)
+    if general_candidates:
+        return min(general_candidates)
+    return min(mgmt_candidates) if mgmt_candidates else None
+
+
+def is_engineering_title(title: str) -> bool:
+    """Conservative filter keeping technical IC/engineering titles and dropping GTM/HR/Ops noise."""
+    t = title.strip()
+    if not t:
+        return False
+    if _NON_ENG_TITLE_RE.search(t):
+        return False
+    return bool(_ENG_TITLE_RE.search(t))
 _CITY_ALIASES: dict[str, tuple[str, ...]] = {
     "bengaluru": ("bangalore",),
     "bangalore": ("bengaluru",),
@@ -134,6 +180,9 @@ def evaluate_hard_gates(
 
     if gates.exclude_intern_roles and _INTERN_TITLE_RE.search(job.title):
         failed.append("excluded_intern_role")
+
+    if gates.engineering_only and not is_engineering_title(job.title):
+        failed.append("non_engineering_title")
 
     if gates.exclude_remote_roles and (
         job.work_mode == "remote"

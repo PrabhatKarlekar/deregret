@@ -15,6 +15,7 @@ from rich.table import Table
 from jobagent.apply.board_assist import (
     BOARD_SPECS,
     CLIP_BOOKMARKLET,
+    build_board_search_url,
     get_board_credential_status,
     import_clipped_job,
     login_board_session,
@@ -50,7 +51,7 @@ def _resolve_username(username: str | None) -> str:
 
 @vault_app.command("set-credential")
 def vault_set_credential(
-    board: str = typer.Argument(..., help="linkedin | naukri | indeed"),
+    board: str = typer.Argument(..., help="linkedin | naukri | indeed | wellfound"),
     username: Annotated[
         str | None,
         typer.Option("--username", help="Account email/phone (defaults to profile.yaml email)."),
@@ -95,7 +96,7 @@ def vault_status(
 
 @session_app.command("open")
 def session_open(
-    board: str = typer.Argument(..., help="linkedin | naukri | indeed"),
+    board: str = typer.Argument(..., help="linkedin | naukri | indeed | wellfound"),
     cdp_url: str = typer.Option("http://127.0.0.1:9222", "--cdp-url"),
 ) -> None:
     """Open board page inside the visible isolated Chromium window."""
@@ -111,7 +112,7 @@ def session_open(
 
 @session_app.command("login")
 def session_login(
-    board: str = typer.Argument(..., help="linkedin | naukri | indeed"),
+    board: str = typer.Argument(..., help="linkedin | naukri | indeed | wellfound"),
     username: Annotated[
         str | None,
         typer.Option("--username", help="Account email/phone (defaults to profile.yaml email)."),
@@ -134,6 +135,52 @@ def session_login(
         f"(attempted={res['login_attempted']}, host={res['host']})"
     )
     console.print(f"  Next: {res['next_action']}")
+
+
+@session_app.command("search")
+def session_search(
+    board: str = typer.Argument(..., help="linkedin | naukri | indeed | wellfound | all"),
+    query: str = typer.Option("Python Rust Backend Distributed Systems", "--query"),
+    location: str = typer.Option("India", "--location"),
+    exp_years: int = typer.Option(4, "--exp-years", min=0, max=20),
+    open_tabs: bool = typer.Option(
+        False, "--open", help="Open generated search URLs in visible Chromium via CDP."
+    ),
+    cdp_url: str = typer.Option("http://127.0.0.1:9222", "--cdp-url"),
+) -> None:
+    """Print (or open) clean pre-filtered India engineering search URLs (zero scraping)."""
+    targets = list(BOARD_SPECS) if board.strip().lower() == "all" else [board.strip().lower()]
+    urls: list[tuple[str, str]] = []
+    try:
+        for b in targets:
+            urls.append(
+                (
+                    b,
+                    build_board_search_url(b, query=query, location=location, exp_years=exp_years),
+                )
+            )
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    for b, url in urls:
+        console.print(f"[cyan]{b}:[/] {url}")
+
+    if open_tabs:
+        from jobagent.apply.greenhouse_adapter import verify_localhost_cdp
+
+        async def _open_all() -> None:
+            from playwright.async_api import async_playwright
+
+            safe_cdp = verify_localhost_cdp(cdp_url)
+            async with async_playwright() as pw:
+                browser = await pw.chromium.connect_over_cdp(safe_cdp)
+                ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
+                for _b, url in urls:
+                    pg = await ctx.new_page()
+                    await pg.goto(url, wait_until="domcontentloaded", timeout=30_000)
+
+        asyncio.run(_open_all())
 
 
 @app.command("clip-import")

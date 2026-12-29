@@ -13,6 +13,7 @@ from jobagent.apply.blind_login import DisallowedOriginError, blind_login
 from jobagent.apply.board_assist import (
     BOARD_SPECS,
     CLIP_BOOKMARKLET,
+    build_board_search_url,
     get_board_credential_status,
     get_board_spec,
     import_clipped_job,
@@ -38,10 +39,11 @@ class _FakePage:
 
 
 def test_board_specs_and_keychain_helpers_never_leak_secret() -> None:
-    assert set(BOARD_SPECS) == {"linkedin", "naukri", "indeed"}
+    assert set(BOARD_SPECS) == {"linkedin", "naukri", "indeed", "wellfound"}
     assert BOARD_SPECS["linkedin"].service_name == "jobagent_board_linkedin"
     assert BOARD_SPECS["naukri"].service_name == "jobagent_board_naukri"
     assert BOARD_SPECS["indeed"].service_name == "jobagent_board_indeed"
+    assert BOARD_SPECS["wellfound"].service_name == "jobagent_board_wellfound"
 
     with pytest.raises(ValueError, match="Unsupported board"):
         get_board_spec("glassdoor")
@@ -77,6 +79,7 @@ def test_board_specs_and_keychain_helpers_never_leak_secret() -> None:
         ("linkedin", "https://linkedin.com.evil.example/login"),
         ("naukri", "https://evil-naukri.com/nlogin/login"),
         ("indeed", "https://www.indeed.com/auth"),
+        ("wellfound", "https://evil-wellfound.com/login"),
     ],
 )
 def test_origin_mismatch_aborts_before_reading_keychain(board: str, bad_url: str) -> None:
@@ -181,3 +184,10 @@ def test_board_cli_commands_and_no_password_flag() -> None:
     assert res_bm.exit_code == 0
     assert "javascript:" in res_bm.output
     assert "navigator.clipboard" in CLIP_BOOKMARKLET
+    assert "wellfound" in build_board_search_url("wellfound", location="India")
+    assert "naukri.com" in build_board_search_url("naukri", query="Python Rust", location="Pune")
+    assert "in.indeed.com" in build_board_search_url("indeed", query="Python", location="India")
+    assert "linkedin.com/jobs/search" in build_board_search_url("linkedin", location="India")
+    res_search = runner.invoke(app, ["session", "search", "all", "--location", "India"])
+    assert res_search.exit_code == 0
+    assert "wellfound:" in res_search.output

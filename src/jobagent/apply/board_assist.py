@@ -1,4 +1,4 @@
-"""Ban-safe assisted workflow for LinkedIn, Naukri, and Indeed (Keychain + 1-click clip import).
+"""Ban-safe assisted workflow for LinkedIn, Naukri, Indeed, and Wellfound (Keychain + clip import).
 
 COMPLIANCE BOUNDARY:
 - Credentials stay strictly inside OS Keychain via `keyring` (never plaintext/YAML/Git/LLM).
@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import quote_plus
 
 import keyring
 
@@ -23,7 +24,7 @@ from jobagent.match.normalize import detect_ats, normalize_job
 from jobagent.models import AtsType, JobSource
 from jobagent.pipeline import UpsertStats, upsert_jobs
 
-BoardName = Literal["linkedin", "naukri", "indeed"]
+BoardName = Literal["linkedin", "naukri", "indeed", "wellfound"]
 CredentialStatus = Literal["SET", "MISSING"]
 DirectRoute = Literal["DIRECT_ATS", "ASSISTED_BOARD_APPLY"]
 
@@ -78,6 +79,15 @@ BOARD_SPECS: dict[str, BoardSpec] = {
         pass_sel="input[type='password']",  # noqa: S106 — CSS selector, not a secret
         submit_sel="button[type='submit']",
     ),
+    "wellfound": BoardSpec(
+        name="wellfound",
+        service_name="jobagent_board_wellfound",
+        allowed_hosts=frozenset({"wellfound.com", "www.wellfound.com"}),
+        login_url="https://wellfound.com/login",
+        email_sel="#user_email",
+        pass_sel="#user_password",  # noqa: S106 — CSS selector, not a secret
+        submit_sel="input[type='submit'], button[type='submit']",
+    ),
 }
 
 # Zero-prompt local-only bookmarklet: auto-extracts JobPosting JSON-LD / DOM + external ATS link.
@@ -94,17 +104,19 @@ CLIP_BOOKMARKLET = (
     "const company=ld?.hiringOrganization?.name"
     "||q('.job-details-jobs-unified-top-card__company-name')"
     "||q('[class*=\"jd-header-comp-name\"],[class*=\"company-name\"]')"
-    "||q('[data-testid=\"inlineHeader-companyName\"]')||'Unknown';"
+    "||q('[data-testid=\"inlineHeader-companyName\"]')"
+    "||q('a[href*=\"/company/\"] h2, [class*=\"styles_startupHeader\"] a')||'Unknown';"
     "const location=[addr?.addressLocality,addr?.addressRegion,addr?.addressCountry]"
     ".filter(Boolean).join(', ')"
     "||q('.job-details-jobs-unified-top-card__primary-description-container')"
-    "||q('[class*=\"jd-header-loc\"],[data-testid=\"inlineHeader-companyLocation\"]')||'unknown';"
+    "||q('[class*=\"jd-header-loc\"],[data-testid=\"inlineHeader-companyLocation\"]')"
+    "||q('[class*=\"styles_location\"]')||'unknown';"
     "const ext=[...document.querySelectorAll('a[href]')].map(a=>a.href)"
     ".find(h=>/boards\\.greenhouse\\.io|job-boards\\.greenhouse\\.io|jobs\\.lever\\.co|"
     "jobs\\.ashbyhq\\.com|myworkdayjobs\\.com|jobs\\.smartrecruiters\\.com/i.test(h))||'';"
     "const jd=(ld?.description?ld.description.replace(/<[^>]+>/g,' '):"
     "(q('#job-details')||q('[class*=\"job-desc\"]')||q('#jobDescriptionText')"
-    "||document.body.innerText||'')).slice(0,25000);"
+    "||q('[class*=\"styles_description\"]')||document.body.innerText||'')).slice(0,25000);"
     "const d={url:location.href,title,company,location:location.slice(0,120),"
     "external_apply_url:ext,jd_text:jd};"
     "navigator.clipboard.writeText(JSON.stringify(d,null,2))"
@@ -112,8 +124,41 @@ CLIP_BOOKMARKLET = (
 )
 
 
+def build_board_search_url(
+    board: str,
+    *,
+    query: str = "Python OR Rust OR Backend OR Distributed Systems",
+    location: str = "India",
+    exp_years: int = 4,
+) -> str:
+    """Return a clean pre-filtered search URL for visible manual browsing (zero scraping)."""
+    spec = get_board_spec(board)
+    q = quote_plus(query.strip() or "Software Engineer")
+    loc = quote_plus(location.strip() or "India")
+    if spec.name == "linkedin":
+        # f_WT=1,3 -> On-site + Hybrid; f_E=3,4 -> Associate + Mid-Senior; f_TPR=r604800 -> past 7d.
+        return (
+            f"https://www.linkedin.com/jobs/search/?keywords={q}&location={loc}"
+            "&f_WT=1%2C3&f_E=3%2C4&f_TPR=r604800&sortBy=DD"
+        )
+    if spec.name == "naukri":
+        slug_raw = query.lower().strip().replace(" or ", "-").replace(" ", "-")
+        slug = "".join(c for c in slug_raw if c.isalnum() or c == "-").strip("-")
+        slug = slug or "software-engineer"
+        loc_raw = location.lower().strip().replace(" ", "-")
+        loc_slug = "".join(c for c in loc_raw if c.isalnum() or c == "-").strip("-") or "india"
+        return (
+            f"https://www.naukri.com/{slug}-jobs-in-{loc_slug}"
+            f"?experience={max(0, min(exp_years, 20))}&jobAge=7&wfhType=0&wfhType=2"
+        )
+    if spec.name == "indeed":
+        return f"https://in.indeed.com/jobs?q={q}&l={loc}&fromage=7&sort=date"
+    # Wellfound India engineering roles URL (clean user browsing, zero automation).
+    return f"https://wellfound.com/role/l/software-engineer/{loc.lower()}"
+
+
 def get_board_spec(board: str) -> BoardSpec:
-    """Return validated BoardSpec for linkedin | naukri | indeed."""
+    """Return validated BoardSpec for linkedin | naukri | indeed | wellfound."""
     key = board.strip().lower()
     if key not in BOARD_SPECS:
         allowed = ", ".join(sorted(BOARD_SPECS))
